@@ -39,7 +39,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "httpx==0.28.*",
+    "httpx>=0.28,<0.30",
     "pytest==9.*",
 ]
 dynamic = ["version"]
