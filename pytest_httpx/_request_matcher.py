@@ -244,7 +244,8 @@ class _RequestMatcher:
             return True
 
         return all(
-            request.extensions.get(extension_name) == extension_value
+            extension_name in request.extensions
+            and request.extensions[extension_name] == extension_value
             for extension_name, extension_value in self.extensions.items()
         )
 

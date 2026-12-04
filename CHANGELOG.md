@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Explicit support for python `3.15`.
 
 ### Fixed
+- `match_extensions` no longer matches an absent extension when its expected value is `None`.
 - `match_params` now preserves `unittest.mock.ANY` inside tuple values, as it already does for lists.
 - Sending a non UTF8 body while having a `json` matcher registered will not raise a `UnicodeDecodeError` anymore.
 - `match_params` is now handling `bool`, `int` and `float` values in addition to `str`. Only str values were previously expected.
