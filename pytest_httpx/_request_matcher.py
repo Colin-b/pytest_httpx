@@ -11,6 +11,8 @@ from httpx import QueryParams
 from pytest_httpx._httpx_internals import PrimitiveData, _proxy_url
 from pytest_httpx._options import _HTTPXMockOptions
 
+_JSON_UNSET = object()
+
 
 def convert_back_mock_any(original: dict, new: dict) -> None:
     """
@@ -70,7 +72,7 @@ class _RequestMatcher:
         proxy_url: str | Pattern[str] | httpx.URL | None = None,
         match_headers: dict[str, Any] | None = None,
         match_content: bytes | None = None,
-        match_json: Any | None = None,
+        match_json: Any = _JSON_UNSET,
         match_data: dict[str, Any] | None = None,
         match_files: Any | None = None,
         match_extensions: dict[str, Any] | None = None,
@@ -130,7 +132,7 @@ class _RequestMatcher:
     def expect_body(self) -> bool:
         matching_ways = [
             self.content is not None,
-            self.json is not None,
+            self.json is not _JSON_UNSET,
             self.files is not None,
         ]
         return sum(matching_ways) == 1
@@ -138,7 +140,7 @@ class _RequestMatcher:
     def _is_matching_body_more_than_one_way(self) -> bool:
         matching_ways = [
             self.content is not None,
-            self.json is not None,
+            self.json is not _JSON_UNSET,
             self.files is not None,
         ]
         return sum(matching_ways) > 1
@@ -204,7 +206,7 @@ class _RequestMatcher:
         if self.content is not None:
             return request.content == self.content
 
-        if self.json is not None:
+        if self.json is not _JSON_UNSET:
             try:
                 # httpx._content.encode_json hard codes utf-8 encoding.
                 return json.loads(request.content.decode("utf-8")) == self.json
@@ -273,7 +275,7 @@ class _RequestMatcher:
             extra_description.append(f"{self.headers} headers")
         if self.content is not None:
             extra_description.append(f"{self.content!r} body")
-        if self.json is not None:
+        if self.json is not _JSON_UNSET:
             extra_description.append(f"{self.json} json body")
         if self.data is not None:
             extra_description.append(f"{self.data} multipart data")
