@@ -2446,6 +2446,34 @@ def test_timeout_not_matching(httpx_mock: HTTPXMock) -> None:
         )
 
 
+def test_extensions_matching_none(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(match_extensions={"test": None})
+
+    with httpx.Client() as client:
+        response = client.get("https://test_url", extensions={"test": None})
+    assert response.status_code == 200
+
+
+@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
+def test_missing_extension_not_matching_none(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(match_extensions={"test": None}, is_optional=True)
+
+    with httpx.Client() as client, pytest.raises(httpx.TimeoutException):
+        client.get("https://test_url")
+
+
+def test_get_requests_matching_none_extension(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(is_reusable=True)
+
+    with httpx.Client() as client:
+        client.get("https://test_url")
+        client.get("https://test_url", extensions={"test": None})
+
+    requests = httpx_mock.get_requests(match_extensions={"test": None})
+    assert len(requests) == 1
+    assert "test" in requests[0].extensions
+
+
 def test_extensions_matching(httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_response(match_extensions={"test": "value"})
 
