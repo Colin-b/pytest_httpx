@@ -57,7 +57,8 @@ def to_params_dict(params: QueryParams) -> dict[str, str | list[str]]:
     d = {}
     for key in params:
         values = params.get_list(key)
-        d[key] = values if len(values) > 1 else values[0]
+        if values:
+            d[key] = values if len(values) > 1 else values[0]
     return d
 
 

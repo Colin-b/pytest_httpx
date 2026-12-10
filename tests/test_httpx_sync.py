@@ -167,6 +167,9 @@ def test_url_query_params_not_matching(httpx_mock: HTTPXMock) -> None:
 @pytest.mark.parametrize(
     ("match_params", "request_params"),
     [
+        # HTTPX omits query parameters with no values.
+        ({"tag": []}, {}),
+        ({"tag": (), "page": 2}, {"page": 2}),
         # Primitive types in match and request (different order)
         ({"b1": True, "b2": False}, {"b2": False, "b1": True}),
         ({"i1": 1, "i2": 0, "i3": -1}, {"i2": 0, "i3": -1, "i1": 1}),
