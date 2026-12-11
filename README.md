@@ -993,6 +993,25 @@ def test_response(httpx_mock):
 
 ## Comparing with RESPX
 
+### Features
+
+| Feature | pytest-httpx | respx |
+|---------|--------------|-------|
+| Matching on URL (query string included) | [Yes](#matching-on-url), supports str, re.Pattern and httpx.URL values |  |
+| Order pf registration matters |  |  |
+| Display the reason when not matching |  |  |
+| Dependencies |  |  |
+
+
+### Default behavior
+
+
+| | pytest-httpx | respx |
+|---------|--------------|-------|
+| URL matching | Prevent regression by default in query string parameters by asserting the full URL, with all query string parameters included |  |
+
+---
+
 Both pytest-httpx and [RESPX](https://lundberg.github.io/respx/) mock synchronous and asynchronous HTTPX requests. They use different APIs to register responses and inspect requests:
 
 | | pytest-httpx | RESPX |
