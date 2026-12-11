@@ -8,7 +8,7 @@ import httpx
 from pytest_httpx import _httpx_internals
 from pytest_httpx._options import _HTTPXMockOptions
 from pytest_httpx._pretty_print import RequestDescription
-from pytest_httpx._request_matcher import _RequestMatcher
+from pytest_httpx._request_matcher import _JSON_UNSET, _RequestMatcher
 
 
 class HTTPXMock:
@@ -42,7 +42,7 @@ class HTTPXMock:
         text: str | None = None,
         html: str | None = None,
         stream: Any = None,
-        json: Any = None,
+        json: Any = _JSON_UNSET,
         **matchers: Any,
     ) -> None:
         """
@@ -72,15 +72,30 @@ class HTTPXMock:
         :param is_reusable: True will allow re-using this response even if it already matched, False prevent re-using it. Must be a boolean. Default to the can_send_already_matched_responses option value (itself defaulting to False).
         """
 
-        json = copy.deepcopy(json) if json is not None else None
+        json = copy.deepcopy(json) if json is not _JSON_UNSET else _JSON_UNSET
 
         def response_callback(request: httpx.Request) -> httpx.Response:
+            response_content = content
+            response_headers = headers
+            response_json = json
+            if (
+                json is None
+                and content is None
+                and text is None
+                and html is None
+                and stream is None
+            ):
+                response_content = b"null"
+                response_headers = httpx.Headers(headers)
+                response_headers.setdefault("content-type", "application/json")
+                response_json = _JSON_UNSET
+
             return httpx.Response(
                 status_code=status_code,
                 extensions={"http_version": http_version.encode("ascii")},
-                headers=headers,
-                json=json,
-                content=content,
+                headers=response_headers,
+                json=None if response_json is _JSON_UNSET else response_json,
+                content=response_content,
                 text=text,
                 html=html,
                 stream=stream,

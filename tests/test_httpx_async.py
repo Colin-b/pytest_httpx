@@ -1862,6 +1862,21 @@ async def test_json_matching(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.asyncio
+async def test_json_null_matching_and_response(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(status_code=201, json=None, match_json=None)
+    httpx_mock.add_response(status_code=202)
+
+    async with httpx.AsyncClient() as client:
+        non_null_response = await client.post("https://test_url", json=1)
+        null_response = await client.post("https://test_url", content=b"null")
+
+    assert non_null_response.status_code == 202
+    assert null_response.status_code == 201
+    assert null_response.content == b"null"
+    assert null_response.headers["content-type"] == "application/json"
+
+
+@pytest.mark.asyncio
 async def test_json_partial_matching(httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_response(match_json={"a": 1, "b": ANY})
 
