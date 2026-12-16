@@ -25,7 +25,6 @@ def _mock_backend(
     mock: HTTPXMock,
     backend: HTTPXBackend,
 ) -> None:
-    # Mock synchronous requests
     real_handle_request = backend.httpx.HTTPTransport.handle_request
 
     def mocked_handle_request(transport, request):  # type: ignore[no-untyped-def]
@@ -39,7 +38,6 @@ def _mock_backend(
         mocked_handle_request,
     )
 
-    # Mock asynchronous requests
     real_handle_async_request = backend.httpx.AsyncHTTPTransport.handle_async_request
 
     async def mocked_handle_async_request(transport, request):  # type: ignore[no-untyped-def]
@@ -69,7 +67,6 @@ def httpx_mock(
 
     mock = HTTPXMock(options)
 
-    # Mock sync and async transports of every installed httpx backend.
     for backend in get_backends():
         _mock_backend(monkeypatch, options, mock, backend)
 

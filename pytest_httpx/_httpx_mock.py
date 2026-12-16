@@ -86,8 +86,6 @@ class HTTPXMock:
         json = copy.deepcopy(json) if json is not None else None
 
         def response_callback(request: "httpx.Request") -> "httpx.Response":
-            # Build the response with the backend that intercepted the request
-            # so that its type matches the client.
             backend = get_backend(request)
             return backend.httpx.Response(
                 status_code=status_code,
@@ -165,8 +163,6 @@ class HTTPXMock:
         real_transport: "httpx.HTTPTransport",
         request: "httpx.Request",
     ) -> "httpx.Response":
-        # Save the backend that intercepted this request so that callbacks
-        # use the matching library.
         set_backend(request, backend)
 
         # Store the content in request for future matching
@@ -197,8 +193,6 @@ class HTTPXMock:
         real_transport: "httpx.AsyncHTTPTransport",
         request: "httpx.Request",
     ) -> "httpx.Response":
-        # Save the backend that intercepted this request so that callbacks
-        # use the matching library.
         set_backend(request, backend)
 
         # Store the content in request for future matching
