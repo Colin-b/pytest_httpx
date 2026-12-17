@@ -16,7 +16,7 @@ HeaderTypes: TypeAlias = Union[
     Sequence[tuple[str, str]],
     Sequence[tuple[bytes, bytes]],
 ]
-PrimitiveData: TypeAlias = str | int | float | bool
+PrimitiveData: TypeAlias = str | int | float | bool | None
 
 
 def _iterator_stream_bases() -> list[type]:
