@@ -50,7 +50,7 @@ changelog = "https://github.com/Colin-b/pytest_httpx/blob/master/CHANGELOG.md"
 issues = "https://github.com/Colin-b/pytest_httpx/issues"
 
 [project.optional-dependencies]
-httpx = ["httpx==0.28.*"]
+httpx = ["httpx>=0.29.0,<1.0.0"]
 httpx2 = ["httpx2==2.*"]
 testing = [
     # Used to check coverage
