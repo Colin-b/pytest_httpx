@@ -9,7 +9,8 @@ import pytest
 from pytest import Testdir
 
 import pytest_httpx
-from pytest_httpx import HTTPXBackend, HTTPXMock, get_backends
+from pytest_httpx import HTTPXMock
+from pytest_httpx._httpx_compat import HTTPXBackend, get_backends
 
 if TYPE_CHECKING:
     try:

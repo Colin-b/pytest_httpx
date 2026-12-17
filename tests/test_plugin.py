@@ -1,7 +1,7 @@
 import pytest
 from pytest import Testdir
 
-from pytest_httpx import get_backends
+from pytest_httpx._httpx_compat import get_backends
 
 pytestmark = pytest.mark.usefixtures("plugin_tests_conftest")
 

@@ -1,7 +1,7 @@
 # see https://docs.pytest.org/en/documentation-restructure/how-to/writing_plugins.html#testing-plugins
 import pytest
 
-from pytest_httpx import HTTPXBackend, get_backends
+from pytest_httpx._httpx_compat import HTTPXBackend, get_backends
 
 pytest_plugins = ["pytester"]
 

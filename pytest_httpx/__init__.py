@@ -11,11 +11,9 @@ from pytest_httpx._options import _HTTPXMockOptions
 from pytest_httpx.version import __version__
 
 __all__ = (
-    "HTTPXBackend",
     "HTTPXMock",
     "IteratorStream",
     "__version__",
-    "get_backends",
 )
 
 

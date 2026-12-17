@@ -9,7 +9,8 @@ except ModuleNotFoundError:
         allow_module_level=True, reason="One of http/httpx2 modules is missing."
     )
 
-from pytest_httpx import HTTPXMock, get_backends
+from pytest_httpx import HTTPXMock
+from pytest_httpx._httpx_compat import get_backends
 
 
 def test_two_backends_two_names() -> None:
