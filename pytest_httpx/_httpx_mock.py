@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 from pytest_httpx import _httpx_internals
-from pytest_httpx._httpx_compat import HTTPXBackend, get_backend, set_backend
+from pytest_httpx._httpx_compat import HTTPXBackend, get_backend
 from pytest_httpx._options import _HTTPXMockOptions
 from pytest_httpx._pretty_print import RequestDescription
 from pytest_httpx._request_matcher import _RequestMatcher
@@ -163,8 +163,6 @@ class HTTPXMock:
         real_transport: "httpx.HTTPTransport",
         request: "httpx.Request",
     ) -> "httpx.Response":
-        set_backend(request, backend)
-
         # Store the content in request for future matching
         request.read()
         self._requests.append((real_transport, request))
@@ -193,8 +191,6 @@ class HTTPXMock:
         real_transport: "httpx.AsyncHTTPTransport",
         request: "httpx.Request",
     ) -> "httpx.Response":
-        set_backend(request, backend)
-
         # Store the content in request for future matching
         await request.aread()
         self._requests.append((real_transport, request))

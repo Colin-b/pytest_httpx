@@ -45,18 +45,19 @@ def get_backends() -> list[HTTPXBackend]:
     return backends
 
 
-_BACKEND_ATTRIBUTE = "__pytest_httpx_backend"
-
-
-def set_backend(request: "httpx.Request", backend: HTTPXBackend) -> None:
-    # Store the intercepting backend on the request so that backend-agnostic
-    # callbacks (e.g. the one built by `add_response`) can build a response
-    # with the matching library.
-    setattr(request, _BACKEND_ATTRIBUTE, backend)
-
-
 def get_backend(request: "httpx.Request") -> HTTPXBackend:
-    return getattr(request, _BACKEND_ATTRIBUTE)
+    for backend in get_backends():
+        if isinstance(request, backend.httpx.Request):
+            return backend
+
+    available_request_types = " or ".join(
+        f"{backend.name}.Request" for backend in get_backends()
+    )
+    msg = (
+        f"The request object must be of type {available_request_types}, "
+        f"but it is of type {type(request).__name__}."
+    )
+    raise RuntimeError(msg)
 
 
 if TYPE_CHECKING:
