@@ -16,6 +16,15 @@ __all__ = (
     "__version__",
 )
 
+if not get_backends():
+    raise RuntimeError(
+        "pytest-httpx requires either httpx or httpx2 to be installed.\n"
+        "They are now optional dependencies, install the matching extra with:\n"
+        "    $ pip install pytest-httpx[httpx2]\n"
+        "or:\n"
+        "    $ pip install pytest-httpx[httpx]\n"
+    )
+
 
 def _mock_backend(
     monkeypatch: MonkeyPatch,

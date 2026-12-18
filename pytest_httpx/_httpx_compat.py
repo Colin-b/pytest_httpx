@@ -18,29 +18,20 @@ def get_backends() -> list[HTTPXBackend]:
     backends = []
 
     try:
-        import httpcore2 as httpcore2_  # pragma: no cover
-        import httpx2 as httpx2_  # pragma: no cover
-    except ModuleNotFoundError:  # pragma: no cover
+        import httpcore2 as httpcore2_
+        import httpx2 as httpx2_
+    except ModuleNotFoundError:
         pass
     else:
-        backends.append(HTTPXBackend("httpx2", httpx2_, httpcore2_))  # pragma: no cover
+        backends.append(HTTPXBackend("httpx2", httpx2_, httpcore2_))
 
     try:
-        import httpcore as httpcore_  # pragma: no cover
-        import httpx as httpx_  # pragma: no cover
-    except ModuleNotFoundError:  # pragma: no cover
+        import httpcore as httpcore_
+        import httpx as httpx_
+    except ModuleNotFoundError:
         pass
     else:
-        backends.append(HTTPXBackend("httpx", httpx_, httpcore_))  # pragma: no cover
-
-    if not backends:  # pragma: no cover
-        raise RuntimeError(
-            "pytest-httpx requires either httpx or httpx2 to be installed.\n"
-            "They are now optional dependencies, install the matching extra with:\n"
-            "    $ pip install pytest-httpx[httpx2]\n"
-            "or:\n"
-            "    $ pip install pytest-httpx[httpx]\n"
-        )
+        backends.append(HTTPXBackend("httpx", httpx_, httpcore_))
 
     return backends
 

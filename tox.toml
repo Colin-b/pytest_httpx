@@ -1,4 +1,4 @@
-env_list = ["clean", "httpx", "httpx2", "both"]
+env_list = ["clean", "httpx", "httpx2", "both", "none"]
 
 [env_run_base]
 # Editable mode so that coverage measures the repo source.
@@ -16,3 +16,16 @@ commands = [["coverage", "erase"]]
 [env.both]
 # The "both" environment needs both extras, so override the {env_name}-derived one.
 extras = ["testing", "httpx", "httpx2"]
+
+[env.none]
+# No backend extra to test the error message users
+# get when installing pytest-httpx without any httpx backend.
+extras = ["testing"]
+set_env = [{"PYTEST_HTTPX_TEST_NO_BACKENDS"="1"}]
+# Do not load pytest-httpx plugin to avoid raising the error too early.
+commands = [
+    [
+        "pytest", "-p", "no:pytest_httpx", "tests/test_no_backend.py::test_import_raises_exc", "--cov-append", "--cov-fail-under=0",
+        { replace = "posargs", extend = true }
+    ],
+]
