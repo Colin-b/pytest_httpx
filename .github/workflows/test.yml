@@ -19,14 +19,14 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install pip==26.2.1
-        python -m pip install -e .[testing]
+        python -m pip install -e .[dev]
         python -m pip install pre-commit==4.6.2
     - name: Ensure pre-commit was applied
       run: |
         pre-commit run --all-files
     - name: Test
       run: |
-        pytest --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
+        tox -- --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
     - name: Upload test results to Codecov
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
