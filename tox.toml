@@ -1,11 +1,11 @@
-env_list = ["clean", "httpx", "httpx2", "both", "none"]
+env_list = ["clean", "httpx", "httpx2", "both", "none", "report_cov"]
 
 [env_run_base]
 # Editable mode so that coverage measures the repo source.
 package = "editable"
 extras = ["testing", "{env_name}"]
 commands = [
-    ["pytest", "--cov-append", { replace = "posargs", extend = true }],
+    ["pytest", "--cov-append", "--cov-fail-under=0", { replace = "posargs", extend = true }],
 ]
 
 [env.clean]
@@ -28,4 +28,12 @@ commands = [
         "pytest", "-p", "no:pytest_httpx", "tests/test_no_backend.py::test_import_raises_exc", "--cov-append", "--cov-fail-under=0",
         { replace = "posargs", extend = true }
     ],
+]
+
+[env.report_cov]
+skip_install = true
+deps = ["coverage[toml]"]
+commands = [
+    ["coverage", "report"],
+    ["coverage", "xml"],
 ]

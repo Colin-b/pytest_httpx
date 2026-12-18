@@ -19,7 +19,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install pip==26.2.1
-        python -m pip install -e .[testing]
+        python -m pip install -e .[dev]
         python -m pip install pre-commit==4.6.2
     - name: Ensure pre-commit was applied
       run: |
