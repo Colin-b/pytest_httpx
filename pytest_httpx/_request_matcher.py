@@ -194,9 +194,11 @@ class _RequestMatcher:
             else:
                 request_headers[raw_name] = raw_value
 
+        def as_bytes(value: str | bytes) -> bytes:
+            return value if isinstance(value, bytes) else value.encode(encoding)
+
         return all(
-            request_headers.get(header_name.encode(encoding))
-            == header_value.encode(encoding)
+            request_headers.get(as_bytes(header_name)) == as_bytes(header_value)
             for header_name, header_value in self.headers.items()
         )
 
