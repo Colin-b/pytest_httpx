@@ -37,6 +37,10 @@ def _url_match(
     if isinstance(url_to_match, re.Pattern):
         return url_to_match.match(str(received)) is not None
 
+    # Creating the URLs to compare is slow, so check first if something else already differs
+    if received.path != url_to_match.path:
+        return False
+
     # Compare query parameters apart as order of parameters should not matter
     received_params = to_params_dict(received.params)
     expected_params = to_params_dict(
@@ -44,12 +48,14 @@ def _url_match(
     )
     if params:
         convert_back_mock_any(params, expected_params)
+    if received_params != expected_params:
+        return False
 
     # Remove the query parameters from the original URL to compare everything besides query parameters
     received_url = received.copy_with(query=None)
     url = url_to_match.copy_with(query=None)
 
-    return (received_params == expected_params) and (url == received_url)
+    return url == received_url
 
 
 def to_params_dict(params: QueryParams) -> dict[str, str | list[str]]:
