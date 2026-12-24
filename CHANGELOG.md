@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Explicit support for python `3.15`.
 
+### Changed
+- Matching on URL is faster when many responses with different paths or query parameters are registered.
+
 ### Fixed
 - `match_params` now preserves `unittest.mock.ANY` inside tuple values, as it already does for lists.
 - Sending a non UTF8 body while having a `json` matcher registered will not raise a `UnicodeDecodeError` anymore.

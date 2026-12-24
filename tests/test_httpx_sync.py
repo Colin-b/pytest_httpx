@@ -348,6 +348,30 @@ def test_url_not_matching(httpx_mock: HTTPXMock) -> None:
         )
 
 
+def test_url_not_matching_does_not_create_urls(
+    httpx_mock: HTTPXMock, monkeypatch
+) -> None:
+    for page in range(10):
+        httpx_mock.add_response(url=f"https://test_url/{page}")
+        httpx_mock.add_response(url=f"https://test_url?page={page}")
+
+    copied_urls = []
+    copy_with = httpx.URL.copy_with
+
+    def count_copies(url: httpx.URL, **kwargs: Any) -> httpx.URL:
+        copied_urls.append(url)
+        return copy_with(url, **kwargs)
+
+    with httpx.Client() as client:
+        monkeypatch.setattr(httpx.URL, "copy_with", count_copies)
+        for page in range(10):
+            client.get(f"https://test_url/{page}")
+            client.get(f"https://test_url?page={page}")
+
+    # The received URL and the matching one, for each of the 20 requests
+    assert len(copied_urls) == 40
+
+
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_url_query_string_not_matching(httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_response(url="https://test_url?a=1&a=2", is_optional=True)
