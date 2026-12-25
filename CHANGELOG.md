@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-25
 ### Added
 - Explicit support for python `3.15`.
 - Support for `httpx2`. `httpx` is still supported, and you can use either of them or both at the same time.
@@ -446,7 +448,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - First release, should be considered as unstable for now as design might change.
 
-[Unreleased]: https://github.com/Colin-b/pytest_httpx/compare/0.36.2...HEAD
+[Unreleased]: https://github.com/Colin-b/pytest_httpx/compare/1.0.0...HEAD
+[1.0.0]: https://github.com/Colin-b/pytest_httpx/compare/0.36.2...1.0.0
 [0.36.2]: https://github.com/Colin-b/pytest_httpx/compare/v0.36.0...0.36.2
 [0.36.0]: https://github.com/Colin-b/pytest_httpx/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/Colin-b/pytest_httpx/compare/v0.34.0...v0.35.0
