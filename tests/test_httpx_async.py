@@ -1657,6 +1657,20 @@ async def test_multi_value_headers_matching(
 
 
 @pytest.mark.asyncio
+async def test_bytes_headers_matching(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(
+        match_headers={b"X-Api-Key": b"secret", "User-Agent": b"python-httpx"}
+    )
+
+    async with httpx.AsyncClient() as client:
+        response = await client.get(
+            "https://test_url",
+            headers={"X-Api-Key": "secret", "User-Agent": "python-httpx"},
+        )
+        assert response.content == b""
+
+
+@pytest.mark.asyncio
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 async def test_multi_value_headers_not_matching_single_value_issued(
     httpx_mock: HTTPXMock,
