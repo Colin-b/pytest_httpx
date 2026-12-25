@@ -1,10 +1,11 @@
 from collections.abc import Generator
 from operator import methodcaller
+from typing import Any
 
 import pytest
 from pytest import Config, FixtureRequest, MonkeyPatch
 
-from pytest_httpx._httpx_compat import HTTPXBackend, get_backends
+from pytest_httpx import _httpx_compat
 from pytest_httpx._httpx_internals import IteratorStream
 from pytest_httpx._httpx_mock import HTTPXMock
 from pytest_httpx._options import _HTTPXMockOptions
@@ -16,13 +17,10 @@ __all__ = (
     "__version__",
 )
 
-if not get_backends():
+if not _httpx_compat.get_backends():
     raise RuntimeError(
-        "pytest-httpx requires either httpx or httpx2 to be installed.\n"
-        "They are now optional dependencies, install the matching extra with:\n"
-        "    $ pip install pytest-httpx[httpx2]\n"
-        "or:\n"
-        "    $ pip install pytest-httpx[httpx]\n"
+        "pytest-httpx requires at least httpx2 or httpx to be installed. "
+        "The httpx2 and httpx extras can be used to install them."
     )
 
 
@@ -30,7 +28,7 @@ def _mock_backend(
     monkeypatch: MonkeyPatch,
     options: _HTTPXMockOptions,
     mock: HTTPXMock,
-    backend: HTTPXBackend,
+    backend: _httpx_compat.HTTPXBackend,
 ) -> None:
     real_handle_request = backend.httpx.HTTPTransport.handle_request
 
@@ -64,7 +62,7 @@ def httpx_mock(
     monkeypatch: MonkeyPatch,
     request: FixtureRequest,
 ) -> Generator[HTTPXMock, None, None]:
-    httpx_mock_markers: dict = {}
+    httpx_mock_markers: dict[str, Any] = {}
 
     for marker in request.node.iter_markers("httpx_mock"):
         httpx_mock_markers = marker.kwargs | httpx_mock_markers
@@ -74,7 +72,7 @@ def httpx_mock(
 
     mock = HTTPXMock(options)
 
-    for backend in get_backends():
+    for backend in _httpx_compat.get_backends():
         _mock_backend(monkeypatch, options, mock, backend)
 
     yield mock

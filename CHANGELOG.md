@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 - Explicit support for python `3.15`.
+- Support for `httpx2`. `httpx` is still supported, and you can use either of them or both at the same time.
 
 ### Fixed
 - `match_params` now preserves `unittest.mock.ANY` inside tuple values, as it already does for lists.
@@ -15,13 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A meaningful error will now be returned when a callback that does not return an `httpx.Response` is called.
 - Responses with a `Content-Encoding` (such as `gzip`) provided via `content` can now be read by the client. They previously failed with `httpx.DecodingError`.
 
-### Added
-- Support for httpx2 is implemented. When both `httpx` and `httpx2` are installed, the `httpx_mock`
-  fixture now mocks both of them within the same test session.
-
 ### Changed
-- `httpx` is not installed automatically anymore. You now have to require it explicitly through the `httpx` or `httpx2` extra.
-  Both extras can be installed at the same time to mock both libraries simultaneously.
+- `httpx` is not a dependency anymore, so it is neither installed automatically nor pinned. You now have to install `httpx2` and/or `httpx` yourself, or via the `httpx2` and/or `httpx` extras (the `httpx` extra requires at least version `0.28`, and lower than `1`).
+- `httpx_mock.get_request` and `httpx_mock.get_requests` are now typed as returning `httpx2.Request` or `httpx.Request`. Type checkers might require you to narrow the type if both libraries are installed.
 
 ### Removed
 - python `3.10` is not supported anymore.

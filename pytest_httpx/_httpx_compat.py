@@ -3,6 +3,10 @@ from functools import cache
 from types import ModuleType
 from typing import TYPE_CHECKING, Literal
 
+if TYPE_CHECKING:
+    import httpx
+    import httpx2
+
 
 @dataclass(frozen=True)
 class HTTPXBackend:
@@ -31,27 +35,16 @@ def get_backends() -> list[HTTPXBackend]:
     except ModuleNotFoundError:
         pass
     else:
-        backends.append(HTTPXBackend("httpx", httpx_, httpcore_))
+        # httpx is httpx2 when httpx2.alias_httpx() is called
+        if all(backend.httpx is not httpx_ for backend in backends):
+            backends.append(HTTPXBackend("httpx", httpx_, httpcore_))
 
     return backends
 
 
-def get_backend(request: "httpx.Request") -> HTTPXBackend:
-    for backend in get_backends():
-        if isinstance(request, backend.httpx.Request):
-            return backend
-
-    available_request_types = " or ".join(
-        f"{backend.name}.Request" for backend in get_backends()
+def get_backend(request: "httpx.Request | httpx2.Request") -> HTTPXBackend:
+    return next(
+        backend
+        for backend in get_backends()
+        if isinstance(request, backend.httpx.Request)
     )
-    msg = (
-        f"The request object must be of type {available_request_types}, "
-        f"but it is of type {type(request).__name__}."
-    )
-    raise RuntimeError(msg)
-
-
-if TYPE_CHECKING:
-    import httpcore  # noqa: F401
-    import httpx
-    import httpx2  # noqa: F401

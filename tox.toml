@@ -5,7 +5,7 @@ env_list = ["clean", "httpx", "httpx2", "both", "none", "report_cov"]
 package = "editable"
 extras = ["testing", "{env_name}"]
 commands = [
-    ["pytest", "--cov-append", "--cov-fail-under=0", { replace = "posargs", extend = true }],
+    ["pytest", "--cov-append", "--cov-fail-under=0", "--junitxml=junit-{env_name}.xml", { replace = "posargs", extend = true }],
 ]
 
 [env.clean]
@@ -25,7 +25,7 @@ set_env = [{"PYTEST_HTTPX_TEST_NO_BACKENDS"="1"}]
 # Do not load pytest-httpx plugin to avoid raising the error too early.
 commands = [
     [
-        "pytest", "-p", "no:pytest_httpx", "tests/test_no_backend.py::test_import_raises_exc", "--cov-append", "--cov-fail-under=0",
+        "pytest", "-p", "no:pytest_httpx", "tests/test_no_backend.py::test_import_raises_exc", "--cov-append", "--cov-fail-under=0", "--junitxml=junit-{env_name}.xml",
         { replace = "posargs", extend = true }
     ],
 ]

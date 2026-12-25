@@ -578,7 +578,7 @@ def test_httpx_mock_options_on_multi_levels_are_aggregated(testdir: Testdir) -> 
     """
     testdir.makeconftest("""
         import pytest
-        from pytest_httpx import get_backends
+        from pytest_httpx._httpx_compat import get_backends
 
         @pytest.fixture(params=get_backends(), ids=lambda b: b.name)
         def backend(request):

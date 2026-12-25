@@ -5,7 +5,10 @@ from typing import TYPE_CHECKING, TypeAlias, Union
 from pytest_httpx._httpx_compat import HTTPXBackend, get_backends
 
 if TYPE_CHECKING:
-    from pytest_httpx._httpx_compat import httpcore, httpx, httpx2
+    import httpcore
+    import httpcore2
+    import httpx
+    import httpx2
 
 # Those types are internally defined within httpx._types
 HeaderTypes: TypeAlias = Union[
@@ -17,6 +20,12 @@ HeaderTypes: TypeAlias = Union[
     Sequence[tuple[bytes, bytes]],
 ]
 PrimitiveData: TypeAlias = str | int | float | bool | None
+Transport: TypeAlias = Union[
+    "httpx.HTTPTransport",
+    "httpx.AsyncHTTPTransport",
+    "httpx2.HTTPTransport",
+    "httpx2.AsyncHTTPTransport",
+]
 
 
 def _iterator_stream_bases() -> list[type]:
@@ -43,31 +52,33 @@ class IteratorStream(*_iterator_stream_bases()):  # type: ignore[misc]
 
 def _to_httpx_url(
     backend: HTTPXBackend,
-    url: "httpcore.URL",
+    url: "httpcore.URL | httpcore2.URL",
     headers: list[tuple[bytes, bytes]],
-) -> "httpx.URL":
+) -> "httpx.URL | httpx2.URL":
     for name, value in headers:
         if b"Proxy-Authorization" == name:
-            return backend.httpx.URL(
+            url_with_credentials: httpx.URL | httpx2.URL = backend.httpx.URL(
                 scheme=url.scheme.decode(),
                 host=url.host.decode(),
                 port=url.port,
                 raw_path=url.target,
                 userinfo=base64.b64decode(value[6:]),
             )
+            return url_with_credentials
 
-    return backend.httpx.URL(
+    httpx_url: httpx.URL | httpx2.URL = backend.httpx.URL(
         scheme=url.scheme.decode(),
         host=url.host.decode(),
         port=url.port,
         raw_path=url.target,
     )
+    return httpx_url
 
 
 def _proxy_url(
     backend: HTTPXBackend,
-    real_transport: "httpx.HTTPTransport | httpx.AsyncHTTPTransport",
-) -> "httpx.URL | None":
+    real_transport: Transport,
+) -> "httpx.URL | httpx2.URL | None":
     if isinstance(
         real_pool := real_transport._pool,
         (backend.httpcore.HTTPProxy, backend.httpcore.AsyncHTTPProxy),

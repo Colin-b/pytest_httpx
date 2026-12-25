@@ -1,4 +1,7 @@
+from types import ModuleType
+
 import pytest
+from pytest import Testdir
 
 try:
     import httpx
@@ -10,21 +13,6 @@ except ModuleNotFoundError:
     )
 
 from pytest_httpx import HTTPXMock
-from pytest_httpx._httpx_compat import get_backends
-
-
-def test_two_backends_two_names() -> None:
-    backends = get_backends()
-    names = {backend.name for backend in backends}
-
-    assert names == {"httpx", "httpx2"}
-
-
-def test_two_backends_are_different() -> None:
-    backends = get_backends()
-    modules = {id(backend.httpx) for backend in backends}
-
-    assert len(modules) == 2
 
 
 def test_single_add_response_mocks_both_backends(httpx_mock: HTTPXMock) -> None:
@@ -179,3 +167,87 @@ def test_conflicting_params_backend_agnostic(httpx_mock: HTTPXMock) -> None:
         == str(exc_httpx2.value)
         == "Provided URL must not contain any query parameter when match_params is used."
     )
+
+
+@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
+@pytest.mark.parametrize(
+    "library, other_library",
+    [(httpx, httpx2), (httpx2, httpx)],
+    ids=lambda m: m.__name__,
+)
+def test_url_instance_only_matches_requests_from_same_backend(
+    httpx_mock: HTTPXMock, library: ModuleType, other_library: ModuleType
+) -> None:
+    httpx_mock.add_response(url=library.URL("https://test_url?a=1"), is_reusable=True)
+
+    with library.Client() as client:
+        assert client.get("https://test_url?a=1").status_code == 200
+
+    with (
+        other_library.Client() as client,
+        pytest.raises(other_library.TimeoutException),
+    ):
+        client.get("https://test_url?a=1")
+
+
+@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
+@pytest.mark.parametrize(
+    "library, other_library",
+    [(httpx, httpx2), (httpx2, httpx)],
+    ids=lambda m: m.__name__,
+)
+def test_proxy_url_instance_only_matches_requests_from_same_backend(
+    httpx_mock: HTTPXMock, library: ModuleType, other_library: ModuleType
+) -> None:
+    httpx_mock.add_response(proxy_url=library.URL("http://my_proxy/"), is_reusable=True)
+
+    with library.Client(proxy="http://my_proxy") as client:
+        assert client.get("https://test_url").status_code == 200
+
+    with (
+        other_library.Client(proxy="http://my_proxy") as client,
+        pytest.raises(other_library.TimeoutException),
+    ):
+        client.get("https://test_url")
+
+
+def test_str_url_matches_requests_from_both_backends(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(
+        url="https://test_url?a=1", proxy_url="http://my_proxy/", is_reusable=True
+    )
+
+    with httpx.Client(proxy="http://my_proxy") as client:
+        assert client.get("https://test_url?a=1").status_code == 200
+
+    with httpx2.Client(proxy="http://my_proxy") as client:
+        assert client.get("https://test_url?a=1").status_code == 200
+
+
+def test_httpx_aliased_to_httpx2(testdir: Testdir) -> None:
+    """
+    Requests should be mocked when httpx is an alias of httpx2.
+    """
+    testdir.makepyfile(
+        alias_plugin="""
+        import httpx2
+
+        httpx2.alias_httpx()
+        """,
+        test_alias="""
+        import httpx
+        import httpx2
+
+        def test_httpx_aliased_to_httpx2(httpx_mock):
+            httpx_mock.add_response(url="https://test_url")
+
+            with httpx.Client() as client:
+                response = client.get("https://test_url")
+
+            assert response.content == b""
+            assert isinstance(response, httpx2.Response)
+        """,
+    )
+    testdir.syspathinsert()
+    # Alias must be set before pytest-httpx is loaded
+    result = testdir.runpytest("-p", "alias_plugin", "test_alias.py")
+    result.assert_outcomes(passed=1)

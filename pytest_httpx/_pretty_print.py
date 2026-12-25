@@ -1,18 +1,19 @@
 from typing import TYPE_CHECKING
 
 from pytest_httpx._httpx_compat import get_backend
-from pytest_httpx._httpx_internals import _proxy_url
+from pytest_httpx._httpx_internals import Transport, _proxy_url
 from pytest_httpx._request_matcher import _RequestMatcher
 
 if TYPE_CHECKING:
-    from pytest_httpx._httpx_compat import httpx
+    import httpx
+    import httpx2
 
 
 class RequestDescription:
     def __init__(
         self,
-        real_transport: "httpx.HTTPTransport | httpx.AsyncHTTPTransport",
-        request: "httpx.Request",
+        real_transport: Transport,
+        request: "httpx.Request | httpx2.Request",
         matchers: list[_RequestMatcher],
     ):
         self.backend = get_backend(request)
@@ -47,11 +48,11 @@ class RequestDescription:
 
         if self.expected_headers:
             headers_encoding = self.request.headers.encoding
-            present_headers: dict = {}
+            present_headers: dict[str, str] = {}
             # Can be cleaned based on the outcome of https://github.com/encode/httpx/discussions/2841
-            for name, lower_name, value in self.request.headers._list:
+            for raw_name, lower_name, value in self.request.headers._list:
                 if lower_name in self.expected_headers:
-                    name = name.decode(headers_encoding)
+                    name = raw_name.decode(headers_encoding)
                     if name in present_headers:
                         present_headers[name] += f", {value.decode(headers_encoding)}"
                     else:
@@ -60,7 +61,7 @@ class RequestDescription:
             extra_description.append(f"{present_headers} headers")
 
         if self.expect_body:
-            extra_description.append(f"{self.request.read()} body")
+            extra_description.append(f"{self.request.read()!r} body")
 
         if self.expect_proxy:
             proxy_url = _proxy_url(self.backend, self.real_transport)

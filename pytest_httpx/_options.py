@@ -2,7 +2,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from pytest_httpx._httpx_compat import httpx, httpx2
+    import httpx
+    import httpx2
 
 
 class _HTTPXMockOptions:

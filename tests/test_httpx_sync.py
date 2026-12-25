@@ -13,10 +13,7 @@ from pytest_httpx import HTTPXMock
 from pytest_httpx._httpx_compat import HTTPXBackend, get_backends
 
 if TYPE_CHECKING:
-    try:
-        import httpx
-    except ModuleNotFoundError:
-        import httpx2 as httpx
+    import httpx
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
@@ -102,7 +99,7 @@ def test_url_query_params_partial_matching(
 
 def test_url_as_pattern_ignoring_query_parameters(
     httpx_mock: HTTPXMock, backend: HTTPXBackend
-):
+) -> None:
     httpx_mock.add_response(url=re.compile("https://test_url/something.*"))
 
     with backend.httpx.Client() as client:
@@ -360,7 +357,7 @@ def test_url_not_matching_with_more_than_one_value_on_same_param_and_less_values
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_url_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
-    httpx_mock.add_response(url="https://test_url", is_optional=True)
+    httpx_mock.add_response(url="HTTPS://Test_URL", is_optional=True)
 
     with backend.httpx.Client() as client:
         with pytest.raises(backend.httpx.TimeoutException) as exception_info:
@@ -1204,7 +1201,7 @@ def test_callback_returning_response(
 def test_callback_not_returning_a_response(
     httpx_mock: HTTPXMock, return_value: str | None, backend: HTTPXBackend
 ) -> None:
-    httpx_mock.add_callback(lambda request: return_value, url="https://test_url")
+    httpx_mock.add_callback(lambda request: return_value, url="https://test_url")  # type: ignore[arg-type]
 
     with backend.httpx.Client() as client:
         with pytest.raises(backend.httpx.TimeoutException) as exception_info:
@@ -1301,7 +1298,7 @@ def test_request_retrieval_with_more_than_one(testdir: Testdir) -> None:
     """
     testdir.makeconftest("""
         import pytest
-        from pytest_httpx import HTTPXBackend, get_backends
+        from pytest_httpx._httpx_compat import HTTPXBackend, get_backends
 
         @pytest.fixture(params=get_backends(), ids=lambda b: b.name)
         def backend(request):
@@ -1506,7 +1503,7 @@ def test_proxy_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> Non
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_proxy_not_existing(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
-    httpx_mock.add_response(proxy_url="http://my_test_proxy", is_optional=True)
+    httpx_mock.add_response(proxy_url="HTTP://My_Test_Proxy", is_optional=True)
 
     with backend.httpx.Client() as client:
         with pytest.raises(backend.httpx.TimeoutException) as exception_info:
@@ -2393,8 +2390,8 @@ def test_mutating_json(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
 
 
 def test_custom_transport(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
-    class CustomTransport(backend.httpx.HTTPTransport):  # type: ignore[name-defined]
-        def __init__(self, prefix: str, *args, **kwargs):
+    class CustomTransport(backend.httpx.HTTPTransport):  # type: ignore[name-defined, misc]
+        def __init__(self, prefix: str, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             self.prefix = prefix
 
@@ -2499,7 +2496,7 @@ def test_files_and_data_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_files_not_matching_name(
-    httpx_mock: HTTPXMock, monkeypatch, backend: HTTPXBackend
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch, backend: HTTPXBackend
 ) -> None:
     # Ensure generated boundary will be fbe495efe4cd41b941ca13e254d6b018
     monkeypatch.setattr(
@@ -2526,7 +2523,7 @@ def test_files_not_matching_name(
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_files_not_matching_file_name(
-    httpx_mock: HTTPXMock, monkeypatch, backend: HTTPXBackend
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch, backend: HTTPXBackend
 ) -> None:
     # Ensure generated boundary will be fbe495efe4cd41b941ca13e254d6b018
     monkeypatch.setattr(
@@ -2553,7 +2550,7 @@ def test_files_not_matching_file_name(
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_files_not_matching_content(
-    httpx_mock: HTTPXMock, monkeypatch, backend: HTTPXBackend
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch, backend: HTTPXBackend
 ) -> None:
     # Ensure generated boundary will be fbe495efe4cd41b941ca13e254d6b018
     monkeypatch.setattr(
@@ -2580,7 +2577,7 @@ def test_files_not_matching_content(
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_files_matching_but_data_not_matching(
-    httpx_mock: HTTPXMock, monkeypatch, backend: HTTPXBackend
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch, backend: HTTPXBackend
 ) -> None:
     # Ensure generated boundary will be fbe495efe4cd41b941ca13e254d6b018
     monkeypatch.setattr(
@@ -2730,3 +2727,13 @@ def test_multi_response_matched_twice(
         response2 = client.get("https://test_url")
     assert response1.content == b""
     assert response2.content == b""
+
+
+def test_invalid_url(httpx_mock: HTTPXMock) -> None:
+    with pytest.raises(get_backends()[0].httpx.InvalidURL):
+        httpx_mock.add_response(url="https://test_url:invalid")
+
+
+def test_invalid_proxy_url(httpx_mock: HTTPXMock) -> None:
+    with pytest.raises(get_backends()[0].httpx.InvalidURL):
+        httpx_mock.add_response(proxy_url="https://test_url:invalid")
