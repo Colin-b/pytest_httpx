@@ -1,50 +1,56 @@
+import gzip
 import os
 import re
 from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 from unittest.mock import ANY
 
-import httpx
 import pytest
 from pytest import Testdir
 
 import pytest_httpx
 from pytest_httpx import HTTPXMock
+from pytest_httpx._httpx_compat import HTTPXBackend, get_backends
+
+if TYPE_CHECKING:
+    import httpx
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_without_response(httpx_mock: HTTPXMock) -> None:
-    with pytest.raises(Exception) as exception_info:
-        with httpx.Client() as client:
-            client.get("https://test_url")
+def test_without_response(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
+    with pytest.raises(Exception) as exception_info, backend.httpx.Client() as client:
+        client.get("https://test_url")
     assert (
         str(exception_info.value)
         == """No response can be found for GET request on https://test_url"""
     )
 
 
-def test_default_response(httpx_mock: HTTPXMock) -> None:
+def test_default_response(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response()
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
     assert response.content == b""
     assert response.status_code == 200
-    assert response.headers == httpx.Headers({})
+    assert response.headers == backend.httpx.Headers({})
     assert response.http_version == "HTTP/1.1"
 
 
-def test_url_matching(httpx_mock: HTTPXMock) -> None:
+def test_url_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(url="https://test_url")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b""
 
 
-def test_url_matching_reusing_response(httpx_mock: HTTPXMock) -> None:
+def test_url_matching_reusing_response(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url", is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b""
 
@@ -52,10 +58,12 @@ def test_url_matching_reusing_response(httpx_mock: HTTPXMock) -> None:
         assert response.content == b""
 
 
-def test_url_query_string_matching(httpx_mock: HTTPXMock) -> None:
+def test_url_query_string_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url?a=1&b=2", is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url?a=1&b=2")
         assert response.content == b""
 
@@ -64,100 +72,62 @@ def test_url_query_string_matching(httpx_mock: HTTPXMock) -> None:
         assert response.content == b""
 
 
-def test_url_query_params_partial_matching(httpx_mock: HTTPXMock) -> None:
+@pytest.mark.parametrize("sequence_type", [list, tuple])
+def test_url_query_params_partial_matching(
+    httpx_mock: HTTPXMock, sequence_type: type, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url",
-        match_params={"a": ["1", "3"], "b": ANY, "c": "4", "d": ["5", ANY]},
+        match_params={
+            "a": sequence_type(["1", "3"]),
+            "b": ANY,
+            "c": "4",
+            "d": sequence_type(["5", ANY]),
+            "e": sequence_type([ANY]),
+        },
         is_reusable=True,
     )
 
-    with httpx.Client() as client:
-        response = client.post("https://test_url?a=1&b=2&a=3&c=4&d=5&d=6")
+    with backend.httpx.Client() as client:
+        response = client.post("https://test_url?a=1&b=2&a=3&c=4&d=5&d=6&e=7")
         assert response.content == b""
 
         # Parameters order should not matter
-        response = client.get("https://test_url?b=9&a=1&a=3&c=4&d=5&d=7")
+        response = client.get("https://test_url?b=9&a=1&a=3&c=4&d=5&e=7&d=7")
         assert response.content == b""
 
 
-def test_url_as_pattern_ignoring_query_parameters(httpx_mock: HTTPXMock):
+def test_url_as_pattern_ignoring_query_parameters(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url=re.compile("https://test_url/something.*"))
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url/something?a=1&b=2")
         assert response.content == b""
 
 
-@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_url_query_params_with_single_value_list(httpx_mock: HTTPXMock) -> None:
-    httpx_mock.add_response(
-        url="https://test_url",
-        match_params={"a": ["1"]},
-        is_optional=True,
-    )
+def test_url_query_params_with_single_value_list(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    httpx_mock.add_response(url="https://test_url", match_params={"a": ["1"]})
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
-            client.post("https://test_url?a=1")
-        assert (
-            str(exception_info.value)
-            == """No response can be found for POST request on https://test_url?a=1 amongst:
-- Match any request on https://test_url with {'a': ['1']} query parameters"""
-        )
+    with backend.httpx.Client() as client:
+        response = client.post("https://test_url?a=1")
+        assert response.content == b""
 
 
-@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_url_query_params_with_non_str_value(httpx_mock: HTTPXMock) -> None:
-    httpx_mock.add_response(
-        url="https://test_url",
-        match_params={"a": 1},
-        is_optional=True,
-    )
-
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
-            client.post("https://test_url?a=1")
-        assert (
-            str(exception_info.value)
-            == """No response can be found for POST request on https://test_url?a=1 amongst:
-- Match any request on https://test_url with {'a': 1} query parameters"""
-        )
-
-
-@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_url_query_params_with_non_str_list_value(httpx_mock: HTTPXMock) -> None:
-    httpx_mock.add_response(
-        url="https://test_url",
-        match_params={"a": [1, "2"]},
-        is_optional=True,
-    )
-
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
-            client.post("https://test_url?a=1&a=2")
-        assert (
-            str(exception_info.value)
-            == """No response can be found for POST request on https://test_url?a=1&a=2 amongst:
-- Match any request on https://test_url with {'a': [1, '2']} query parameters"""
-        )
-
-
-@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_url_query_params_with_non_str_name(httpx_mock: HTTPXMock) -> None:
+def test_url_query_params_with_non_str_name(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         match_params={1: "1"},
-        is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
-            client.post("https://test_url?1=1")
-        assert (
-            str(exception_info.value)
-            == """No response can be found for POST request on https://test_url?1=1 amongst:
-- Match any request on https://test_url with {1: '1'} query parameters"""
-        )
+    with backend.httpx.Client() as client:
+        response = client.post("https://test_url?1=1")
+        assert response.content == b""
 
 
 def test_match_params_without_url(httpx_mock: HTTPXMock) -> None:
@@ -190,15 +160,17 @@ def test_regex_url_and_match_params(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_url_query_params_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_url_query_params_not_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         match_params={"a": "1"},
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url?a=2")
         assert (
             str(exception_info.value)
@@ -207,12 +179,127 @@ def test_url_query_params_not_matching(httpx_mock: HTTPXMock) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("match_params", "request_params"),
+    [
+        # Primitive types in match and request (different order)
+        ({"b1": True, "b2": False}, {"b2": False, "b1": True}),
+        ({"i1": 1, "i2": 0, "i3": -1}, {"i2": 0, "i3": -1, "i1": 1}),
+        ({"f1": 1.1, "f2": 0.0, "f3": -0.1}, {"f2": 0.0, "f3": -0.1, "f1": 1.1}),
+        # str type in match and primitive types in request (different order)
+        ({"b1": "true", "b2": "false"}, {"b2": False, "b1": True}),
+        ({"i1": "1", "i2": "0", "i3": "-1"}, {"i2": 0, "i3": -1, "i1": 1}),
+        ({"f1": "1.1", "f2": "0.0", "f3": "-0.1"}, {"f2": 0.0, "f3": -0.1, "f1": 1.1}),
+        # Primitive types in match and str type in request (different order)
+        ({"b1": True, "b2": False}, {"b2": "false", "b1": "true"}),
+        ({"i1": 1, "i2": 0, "i3": -1}, {"i2": "0", "i3": "-1", "i1": "1"}),
+        ({"f1": 1.1, "f2": 0.0, "f3": -0.1}, {"f2": "0.0", "f3": "-0.1", "f1": "1.1"}),
+        # List with different primitive types in match and request
+        (
+            {
+                "a": [
+                    True,
+                    False,
+                    "false",
+                    "true",
+                    1,
+                    "1",
+                    0,
+                    "0",
+                    1.1,
+                    "1.2",
+                    0.0,
+                    "0.0",
+                ]
+            },
+            {
+                "a": [
+                    "true",
+                    "false",
+                    False,
+                    True,
+                    "1",
+                    1,
+                    "0",
+                    0,
+                    "1.1",
+                    1.2,
+                    "0.0",
+                    0.0,
+                ]
+            },
+        ),
+    ],
+)
+def test_match_params_with_non_str_values_and_params_provided_as_dict(
+    httpx_mock: HTTPXMock,
+    match_params: dict[str, Any],
+    request_params: dict[str, Any],
+    backend: HTTPXBackend,
+) -> None:
+    httpx_mock.add_response(url="https://test_url", match_params=match_params)
+
+    with backend.httpx.Client() as client:
+        response = client.get("https://test_url", params=request_params)
+        assert response.content == b""
+
+
+@pytest.mark.parametrize(
+    ("match_params", "url"),
+    [
+        # Primitive types in match (different order)
+        ({"b1": True, "b2": False}, "https://test_url?b2=false&b1=true"),
+        ({"i1": 1, "i2": 0, "i3": -1}, "https://test_url?i2=0&i3=-1&i1=1"),
+        ({"f1": 1.1, "f2": 0.0, "f3": -0.1}, "https://test_url?f2=0.0&f3=-0.1&f1=1.1"),
+        # str type in match (different order)
+        ({"b1": "true", "b2": "false"}, "https://test_url?b2=false&b1=true"),
+        ({"i1": "1", "i2": "0", "i3": "-1"}, "https://test_url?i2=0&i3=-1&i1=1"),
+        (
+            {"f1": "1.1", "f2": "0.0", "f3": "-0.1"},
+            "https://test_url?f2=0.0&f3=-0.1&f1=1.1",
+        ),
+        # List with different primitive types in match
+        (
+            {
+                "a": [
+                    True,
+                    False,
+                    "false",
+                    "true",
+                    1,
+                    "1",
+                    0,
+                    "0",
+                    1.1,
+                    "1.2",
+                    0.0,
+                    "0.0",
+                ]
+            },
+            "https://test_url?a=true&a=false&a=false&a=true&a=1&a=1&a=0&a=0&a=1.1&a=1.2&a=0.0&a=0.0",
+        ),
+    ],
+)
+def test_match_params_with_non_str_values_and_params_in_requested_url(
+    httpx_mock: HTTPXMock,
+    match_params: dict[str, Any],
+    url: str,
+    backend: HTTPXBackend,
+) -> None:
+    httpx_mock.add_response(url="https://test_url", match_params=match_params)
+
+    with backend.httpx.Client() as client:
+        response = client.get(url)
+        assert response.content == b""
+
+
 def test_url_matching_with_more_than_one_value_on_same_param(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(url="https://test_url?a=1&a=3", is_optional=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url", params={"a": [1, 3]})
         assert response.content == b""
 
@@ -220,11 +307,12 @@ def test_url_matching_with_more_than_one_value_on_same_param(
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_url_not_matching_with_more_than_one_value_on_same_param_and_diff_value(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(url="https://test_url?a=2&a=3", is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("https://test_url", params={"a": [1, 3]})
         assert (
             str(exception_info.value)
@@ -236,11 +324,12 @@ def test_url_not_matching_with_more_than_one_value_on_same_param_and_diff_value(
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_url_not_matching_with_more_than_one_value_on_same_param_and_more_values(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(url="https://test_url?a=1&a=3", is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("https://test_url", params={"a": [1, 3, 4]})
         assert (
             str(exception_info.value)
@@ -252,11 +341,12 @@ def test_url_not_matching_with_more_than_one_value_on_same_param_and_more_values
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_url_not_matching_with_more_than_one_value_on_same_param_and_less_values(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(url="https://test_url?a=1&a=3&a=4", is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("https://test_url", params={"a": [1, 3]})
         assert (
             str(exception_info.value)
@@ -266,11 +356,11 @@ def test_url_not_matching_with_more_than_one_value_on_same_param_and_less_values
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_url_not_matching(httpx_mock: HTTPXMock) -> None:
-    httpx_mock.add_response(url="https://test_url", is_optional=True)
+def test_url_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
+    httpx_mock.add_response(url="HTTPS://Test_URL", is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("https://test_url2")
         assert (
             str(exception_info.value)
@@ -280,11 +370,13 @@ def test_url_not_matching(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_url_query_string_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_url_query_string_not_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url?a=1&a=2", is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             # Same parameter order matters as it corresponds to a list on server side
             client.get("https://test_url?a=2&a=1")
         assert (
@@ -294,10 +386,10 @@ def test_url_query_string_not_matching(httpx_mock: HTTPXMock) -> None:
         )
 
 
-def test_method_matching(httpx_mock: HTTPXMock) -> None:
+def test_method_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(method="get", is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b""
 
@@ -306,11 +398,11 @@ def test_method_matching(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_method_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_method_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(method="get", is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url")
         assert (
             str(exception_info.value)
@@ -319,12 +411,12 @@ def test_method_not_matching(httpx_mock: HTTPXMock) -> None:
         )
 
 
-def test_reusing_one_response(httpx_mock: HTTPXMock) -> None:
+def test_reusing_one_response(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         url="https://test_url", content=b"test content", is_reusable=True
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b"test content"
 
@@ -332,32 +424,38 @@ def test_reusing_one_response(httpx_mock: HTTPXMock) -> None:
         assert response.content == b"test content"
 
 
-def test_response_with_string_body(httpx_mock: HTTPXMock) -> None:
+def test_response_with_string_body(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url", text="test content")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b"test content"
 
 
-def test_response_with_html_string_body(httpx_mock: HTTPXMock) -> None:
+def test_response_with_html_string_body(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url", html="<body>test content</body>")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.text == "<body>test content</body>"
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_url_not_matching_upper_case_headers_matching(httpx_mock: HTTPXMock) -> None:
+def test_url_not_matching_upper_case_headers_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         method="GET",
         url="https://test_url?q=b",
         match_headers={"MyHeader": "Something"},
         is_optional=True,
     )
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("https://test_url", headers={"MyHeader": "Something"})
         assert (
             str(exception_info.value)
@@ -366,96 +464,102 @@ def test_url_not_matching_upper_case_headers_matching(httpx_mock: HTTPXMock) -> 
         )
 
 
-def test_stream_response_streaming(httpx_mock: HTTPXMock) -> None:
+def test_stream_response_streaming(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         stream=pytest_httpx.IteratorStream([b"part 1", b"part 2"]),
         is_reusable=True,
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         with client.stream(method="GET", url="https://test_url") as response:
             assert list(response.iter_raw()) == [b"part 1", b"part 2"]
             # Assert that stream still behaves the proper way (can only be consumed once per request)
-            with pytest.raises(httpx.StreamConsumed):
+            with pytest.raises(backend.httpx.StreamConsumed):
                 list(response.iter_raw())
 
         # Assert a response can be streamed more than once
         with client.stream(method="GET", url="https://test_url") as response:
             assert list(response.iter_raw()) == [b"part 1", b"part 2"]
             # Assert that stream still behaves the proper way (can only be consumed once per request)
-            with pytest.raises(httpx.StreamConsumed):
+            with pytest.raises(backend.httpx.StreamConsumed):
                 list(response.iter_raw())
 
 
-def test_content_response_streaming(httpx_mock: HTTPXMock) -> None:
+def test_content_response_streaming(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         content=b"part 1 and 2",
         is_reusable=True,
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         with client.stream(method="GET", url="https://test_url") as response:
             assert list(response.iter_raw()) == [b"part 1 and 2"]
             # Assert that stream still behaves the proper way (can only be consumed once per request)
-            with pytest.raises(httpx.StreamConsumed):
+            with pytest.raises(backend.httpx.StreamConsumed):
                 list(response.iter_raw())
 
         # Assert a response can be streamed more than once
         with client.stream(method="GET", url="https://test_url") as response:
             assert list(response.iter_raw()) == [b"part 1 and 2"]
             # Assert that stream still behaves the proper way (can only be consumed once per request)
-            with pytest.raises(httpx.StreamConsumed):
+            with pytest.raises(backend.httpx.StreamConsumed):
                 list(response.iter_raw())
 
 
-def test_text_response_streaming(httpx_mock: HTTPXMock) -> None:
+def test_text_response_streaming(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         text="part 1 and 2",
         is_reusable=True,
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         with client.stream(method="GET", url="https://test_url") as response:
             assert list(response.iter_raw()) == [b"part 1 and 2"]
             # Assert that stream still behaves the proper way (can only be consumed once per request)
-            with pytest.raises(httpx.StreamConsumed):
+            with pytest.raises(backend.httpx.StreamConsumed):
                 list(response.iter_raw())
 
         # Assert a response can be streamed more than once
         with client.stream(method="GET", url="https://test_url") as response:
             assert list(response.iter_raw()) == [b"part 1 and 2"]
             # Assert that stream still behaves the proper way (can only be consumed once per request)
-            with pytest.raises(httpx.StreamConsumed):
+            with pytest.raises(backend.httpx.StreamConsumed):
                 list(response.iter_raw())
 
 
-def test_default_response_streaming(httpx_mock: HTTPXMock) -> None:
+def test_default_response_streaming(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         with client.stream(method="GET", url="https://test_url") as response:
             assert list(response.iter_raw()) == []
             # Assert that stream still behaves the proper way (can only be consumed once per request)
-            with pytest.raises(httpx.StreamConsumed):
+            with pytest.raises(backend.httpx.StreamConsumed):
                 list(response.iter_raw())
 
         # Assert a response can be streamed more than once
         with client.stream(method="GET", url="https://test_url") as response:
             assert list(response.iter_raw()) == []
             # Assert that stream still behaves the proper way (can only be consumed once per request)
-            with pytest.raises(httpx.StreamConsumed):
+            with pytest.raises(backend.httpx.StreamConsumed):
                 list(response.iter_raw())
 
 
-def test_with_many_responses(httpx_mock: HTTPXMock) -> None:
+def test_with_many_responses(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(url="https://test_url", content=b"test content 1")
     httpx_mock.add_response(url="https://test_url", content=b"test content 2")
     httpx_mock.add_response(url="https://test_url", content=b"test content 2")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b"test content 1"
 
@@ -466,13 +570,15 @@ def test_with_many_responses(httpx_mock: HTTPXMock) -> None:
         assert response.content == b"test content 2"
 
 
-def test_with_many_reused_responses(httpx_mock: HTTPXMock) -> None:
+def test_with_many_reused_responses(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url", content=b"test content 1")
     httpx_mock.add_response(
         url="https://test_url", content=b"test content 2", is_reusable=True
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b"test content 1"
 
@@ -483,7 +589,9 @@ def test_with_many_reused_responses(httpx_mock: HTTPXMock) -> None:
         assert response.content == b"test content 2"
 
 
-def test_with_many_responses_methods(httpx_mock: HTTPXMock) -> None:
+def test_with_many_responses_methods(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url", method="GET", content=b"test content 1"
     )
@@ -503,7 +611,7 @@ def test_with_many_responses_methods(httpx_mock: HTTPXMock) -> None:
         url="https://test_url", method="HEAD", content=b"test content 6"
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url")
         assert response.content == b"test content 2"
 
@@ -523,7 +631,9 @@ def test_with_many_responses_methods(httpx_mock: HTTPXMock) -> None:
         assert response.content == b"test content 4"
 
 
-def test_with_many_responses_status_codes(httpx_mock: HTTPXMock) -> None:
+def test_with_many_responses_status_codes(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url", method="GET", content=b"test content 1", status_code=200
     )
@@ -555,7 +665,7 @@ def test_with_many_responses_status_codes(httpx_mock: HTTPXMock) -> None:
         status_code=500,
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url")
         assert response.content == b"test content 2"
         assert response.status_code == 201
@@ -581,7 +691,9 @@ def test_with_many_responses_status_codes(httpx_mock: HTTPXMock) -> None:
         assert response.status_code == 303
 
 
-def test_with_many_responses_urls_str(httpx_mock: HTTPXMock) -> None:
+def test_with_many_responses_urls_str(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url?param1=test", method="GET", content=b"test content 1"
     )
@@ -601,35 +713,45 @@ def test_with_many_responses_urls_str(httpx_mock: HTTPXMock) -> None:
         url="https://test_url?param6=test", method="HEAD", content=b"test content 6"
     )
 
-    with httpx.Client() as client:
-        response = client.post(httpx.URL("https://test_url", params={"param2": "test"}))
+    with backend.httpx.Client() as client:
+        response = client.post(
+            backend.httpx.URL("https://test_url", params={"param2": "test"})
+        )
         assert response.content == b"test content 2"
 
-        response = client.get(httpx.URL("https://test_url", params={"param1": "test"}))
+        response = client.get(
+            backend.httpx.URL("https://test_url", params={"param1": "test"})
+        )
         assert response.content == b"test content 1"
 
-        response = client.put(httpx.URL("https://test_url", params={"param3": "test"}))
+        response = client.put(
+            backend.httpx.URL("https://test_url", params={"param3": "test"})
+        )
         assert response.content == b"test content 3"
 
-        response = client.head(httpx.URL("https://test_url", params={"param6": "test"}))
+        response = client.head(
+            backend.httpx.URL("https://test_url", params={"param6": "test"})
+        )
         assert response.content == b"test content 6"
 
         response = client.patch(
-            httpx.URL("https://test_url", params={"param5": "test"})
+            backend.httpx.URL("https://test_url", params={"param5": "test"})
         )
         assert response.content == b"test content 5"
 
         response = client.delete(
-            httpx.URL("https://test_url", params={"param4": "test"})
+            backend.httpx.URL("https://test_url", params={"param4": "test"})
         )
         assert response.content == b"test content 4"
 
 
-def test_response_with_pattern_in_url(httpx_mock: HTTPXMock) -> None:
+def test_response_with_pattern_in_url(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url=re.compile(".*test.*"))
     httpx_mock.add_response(url="https://unmatched", content=b"test content")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://unmatched")
         assert response.content == b"test content"
 
@@ -637,23 +759,29 @@ def test_response_with_pattern_in_url(httpx_mock: HTTPXMock) -> None:
         assert response.content == b""
 
 
-def test_request_with_pattern_in_url(httpx_mock: HTTPXMock) -> None:
+def test_request_with_pattern_in_url(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url")
     httpx_mock.add_response(url="https://unmatched")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.get("https://unmatched")
         client.get("https://test_url", headers={"X-Test": "1"})
 
-    assert httpx_mock.get_request(url=re.compile(".*test.*")).headers["x-test"] == "1"
+    request = httpx_mock.get_request(url=re.compile(".*test.*"))
+    assert request is not None
+    assert request.headers["x-test"] == "1"
 
 
-def test_requests_with_pattern_in_url(httpx_mock: HTTPXMock) -> None:
+def test_requests_with_pattern_in_url(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url")
     httpx_mock.add_response(url="https://tests_url")
     httpx_mock.add_response(url="https://unmatched")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.get("https://tests_url", headers={"X-Test": "1"})
         client.get("https://unmatched", headers={"X-Test": "2"})
         client.get("https://test_url")
@@ -664,12 +792,14 @@ def test_requests_with_pattern_in_url(httpx_mock: HTTPXMock) -> None:
     assert "x-test" not in requests[1].headers
 
 
-def test_callback_with_pattern_in_url(httpx_mock: HTTPXMock) -> None:
-    def custom_response(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status_code=200, json={"url": str(request.url)})
+def test_callback_with_pattern_in_url(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    def custom_response(request: "httpx.Request") -> "httpx.Response":
+        return backend.httpx.Response(status_code=200, json={"url": str(request.url)})
 
-    def custom_response2(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def custom_response2(request: "httpx.Request") -> "httpx.Response":
+        return backend.httpx.Response(
             status_code=200,
             extensions={"http_version": b"HTTP/2.0"},
             json={"url": str(request.url)},
@@ -678,7 +808,7 @@ def test_callback_with_pattern_in_url(httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_callback(custom_response, url=re.compile(".*test.*"))
     httpx_mock.add_callback(custom_response2, url="https://unmatched")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://unmatched")
         assert response.http_version == "HTTP/2.0"
 
@@ -686,39 +816,41 @@ def test_callback_with_pattern_in_url(httpx_mock: HTTPXMock) -> None:
         assert response.http_version == "HTTP/1.1"
 
 
-def test_with_many_responses_urls_instances(httpx_mock: HTTPXMock) -> None:
+def test_with_many_responses_urls_instances(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
-        url=httpx.URL("https://test_url", params={"param1": "test"}),
+        url=backend.httpx.URL("https://test_url", params={"param1": "test"}),
         method="GET",
         content=b"test content 1",
     )
     httpx_mock.add_response(
-        url=httpx.URL("https://test_url", params={"param2": "test"}),
+        url=backend.httpx.URL("https://test_url", params={"param2": "test"}),
         method="POST",
         content=b"test content 2",
     )
     httpx_mock.add_response(
-        url=httpx.URL("https://test_url", params={"param3": "test"}),
+        url=backend.httpx.URL("https://test_url", params={"param3": "test"}),
         method="PUT",
         content=b"test content 3",
     )
     httpx_mock.add_response(
-        url=httpx.URL("https://test_url", params={"param4": "test"}),
+        url=backend.httpx.URL("https://test_url", params={"param4": "test"}),
         method="DELETE",
         content=b"test content 4",
     )
     httpx_mock.add_response(
-        url=httpx.URL("https://test_url", params={"param5": "test"}),
+        url=backend.httpx.URL("https://test_url", params={"param5": "test"}),
         method="PATCH",
         content=b"test content 5",
     )
     httpx_mock.add_response(
-        url=httpx.URL("https://test_url", params={"param6": "test"}),
+        url=backend.httpx.URL("https://test_url", params={"param6": "test"}),
         method="HEAD",
         content=b"test content 6",
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url?param2=test")
         assert response.content == b"test content 2"
 
@@ -738,33 +870,80 @@ def test_with_many_responses_urls_instances(httpx_mock: HTTPXMock) -> None:
         assert response.content == b"test content 4"
 
 
-def test_with_http_version_2(httpx_mock: HTTPXMock) -> None:
+def test_with_http_version_2(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         url="https://test_url", http_version="HTTP/2", content=b"test content 1"
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b"test content 1"
         assert response.http_version == "HTTP/2"
 
 
-def test_with_headers(httpx_mock: HTTPXMock) -> None:
+def test_with_headers(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         content=b"test content 1",
         headers={"X-Test": "Test value"},
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b"test content 1"
-        assert response.headers == httpx.Headers(
+        assert response.headers == backend.httpx.Headers(
             {"x-test": "Test value", "content-length": "14"}
         )
 
 
-def test_requests_retrieval(httpx_mock: HTTPXMock) -> None:
+def test_with_gzip_content_encoding(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    httpx_mock.add_response(
+        url="https://test_url",
+        content=gzip.compress(b"test content 1"),
+        headers={"Content-Encoding": "gzip"},
+    )
+
+    with backend.httpx.Client() as client:
+        response = client.get("https://test_url")
+        assert response.content == b"test content 1"
+
+
+def test_stream_with_gzip_content_encoding(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    httpx_mock.add_response(
+        url="https://test_url",
+        content=gzip.compress(b"test content 1"),
+        headers={"Content-Encoding": "gzip"},
+    )
+
+    with (
+        backend.httpx.Client() as client,
+        client.stream(method="GET", url="https://test_url") as response,
+    ):
+        assert b"".join(response.iter_bytes()) == b"test content 1"
+
+
+def test_callback_with_gzip_content_encoding(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    def custom_response(request: "httpx.Request") -> "httpx.Response":
+        return backend.httpx.Response(
+            status_code=200,
+            content=gzip.compress(b"test content 1"),
+            headers={"Content-Encoding": "gzip"},
+        )
+
+    httpx_mock.add_callback(custom_response, url="https://test_url")
+
+    with backend.httpx.Client() as client:
+        response = client.get("https://test_url")
+        assert response.content == b"test content 1"
+
+
+def test_requests_retrieval(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         url="https://test_url", method="GET", content=b"test content 1"
     )
@@ -784,7 +963,7 @@ def test_requests_retrieval(httpx_mock: HTTPXMock) -> None:
         url="https://test_url", method="HEAD", content=b"test content 6"
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.post("https://test_url", content=b"sent content 2")
         client.get("https://test_url", headers={"X-TEST": "test header 1"})
         client.put("https://test_url", content=b"sent content 3")
@@ -792,64 +971,78 @@ def test_requests_retrieval(httpx_mock: HTTPXMock) -> None:
         client.patch("https://test_url", content=b"sent content 5")
         client.delete("https://test_url", headers={"X-Test": "test header 4"})
 
-    assert (
-        httpx_mock.get_request(url=httpx.URL("https://test_url"), method="PATCH").read()
-        == b"sent content 5"
+    patch_request = httpx_mock.get_request(
+        url=backend.httpx.URL("https://test_url"), method="PATCH"
     )
-    assert (
-        httpx_mock.get_request(url=httpx.URL("https://test_url"), method="HEAD").read()
-        == b""
+    assert patch_request is not None
+    assert patch_request.read() == b"sent content 5"
+
+    head_request = httpx_mock.get_request(
+        url=backend.httpx.URL("https://test_url"), method="HEAD"
     )
-    assert (
-        httpx_mock.get_request(url=httpx.URL("https://test_url"), method="PUT").read()
-        == b"sent content 3"
+    assert head_request is not None
+    assert head_request.read() == b""
+
+    put_request = httpx_mock.get_request(
+        url=backend.httpx.URL("https://test_url"), method="PUT"
     )
-    assert (
-        httpx_mock.get_request(url=httpx.URL("https://test_url"), method="GET").headers[
-            "x-test"
-        ]
-        == "test header 1"
+    assert put_request is not None
+    assert put_request.read() == b"sent content 3"
+
+    get_request = httpx_mock.get_request(
+        url=backend.httpx.URL("https://test_url"), method="GET"
     )
-    assert (
-        httpx_mock.get_request(url=httpx.URL("https://test_url"), method="POST").read()
-        == b"sent content 2"
+    assert get_request is not None
+    assert get_request.headers["x-test"] == "test header 1"
+
+    post_request = httpx_mock.get_request(
+        url=backend.httpx.URL("https://test_url"), method="POST"
     )
-    assert (
-        httpx_mock.get_request(
-            url=httpx.URL("https://test_url"), method="DELETE"
-        ).headers["x-test"]
-        == "test header 4"
+    assert post_request is not None
+    assert post_request.read() == b"sent content 2"
+
+    delete_request = httpx_mock.get_request(
+        url=backend.httpx.URL("https://test_url"), method="DELETE"
     )
+    assert delete_request is not None
+    assert delete_request.headers["x-test"] == "test header 4"
 
 
-def test_requests_retrieval_on_same_url(httpx_mock: HTTPXMock) -> None:
+def test_requests_retrieval_on_same_url(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url", is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.get("https://test_url", headers={"X-TEST": "test header 1"})
         client.get("https://test_url", headers={"X-TEST": "test header 2"})
 
-    requests = httpx_mock.get_requests(url=httpx.URL("https://test_url"))
+    requests = httpx_mock.get_requests(url=backend.httpx.URL("https://test_url"))
     assert len(requests) == 2
     assert requests[0].headers["x-test"] == "test header 1"
     assert requests[1].headers["x-test"] == "test header 2"
 
 
-def test_request_retrieval_on_same_url(httpx_mock: HTTPXMock) -> None:
+def test_request_retrieval_on_same_url(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.get("https://test_url", headers={"X-TEST": "test header 1"})
         client.get("https://test_url2", headers={"X-TEST": "test header 2"})
 
-    request = httpx_mock.get_request(url=httpx.URL("https://test_url"))
+    request = httpx_mock.get_request(url=backend.httpx.URL("https://test_url"))
+    assert request is not None
     assert request.headers["x-test"] == "test header 1"
 
 
-def test_requests_retrieval_on_same_method(httpx_mock: HTTPXMock) -> None:
+def test_requests_retrieval_on_same_method(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.get("https://test_url", headers={"X-TEST": "test header 1"})
         client.get("https://test_url2", headers={"X-TEST": "test header 2"})
 
@@ -859,36 +1052,45 @@ def test_requests_retrieval_on_same_method(httpx_mock: HTTPXMock) -> None:
     assert requests[1].headers["x-test"] == "test header 2"
 
 
-def test_request_retrieval_on_same_method(httpx_mock: HTTPXMock) -> None:
+def test_request_retrieval_on_same_method(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.get("https://test_url", headers={"X-TEST": "test header 1"})
         client.post("https://test_url", headers={"X-TEST": "test header 2"})
 
     request = httpx_mock.get_request(method="GET")
+    assert request is not None
     assert request.headers["x-test"] == "test header 1"
 
 
-def test_requests_retrieval_on_same_url_and_method(httpx_mock: HTTPXMock) -> None:
+def test_requests_retrieval_on_same_url_and_method(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.get("https://test_url", headers={"X-TEST": "test header 1"})
         client.get("https://test_url", headers={"X-TEST": "test header 2"})
         client.post("https://test_url", headers={"X-TEST": "test header 3"})
         client.get("https://test_url2", headers={"X-TEST": "test header 4"})
 
-    requests = httpx_mock.get_requests(url=httpx.URL("https://test_url"), method="GET")
+    requests = httpx_mock.get_requests(
+        url=backend.httpx.URL("https://test_url"), method="GET"
+    )
     assert len(requests) == 2
     assert requests[0].headers["x-test"] == "test header 1"
     assert requests[1].headers["x-test"] == "test header 2"
 
 
-def test_default_requests_retrieval(httpx_mock: HTTPXMock) -> None:
+def test_default_requests_retrieval(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.post("https://test_url", headers={"X-TEST": "test header 1"})
         client.get("https://test_url2", headers={"X-TEST": "test header 2"})
 
@@ -898,17 +1100,20 @@ def test_default_requests_retrieval(httpx_mock: HTTPXMock) -> None:
     assert requests[1].headers["x-test"] == "test header 2"
 
 
-def test_default_request_retrieval(httpx_mock: HTTPXMock) -> None:
+def test_default_request_retrieval(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response()
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.post("https://test_url", headers={"X-TEST": "test header 1"})
 
     request = httpx_mock.get_request()
+    assert request is not None
     assert request.headers["x-test"] == "test header 1"
 
 
-def test_requests_json_body(httpx_mock: HTTPXMock) -> None:
+def test_requests_json_body(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         url="https://test_url", method="GET", json=["list content 1", "list content 2"]
     )
@@ -919,7 +1124,7 @@ def test_requests_json_body(httpx_mock: HTTPXMock) -> None:
     )
     httpx_mock.add_response(url="https://test_url", method="PUT", json="string value")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url")
         assert response.json() == {"key 1": "value 1", "key 2": "value 2"}
         assert response.headers["content-type"] == "application/json"
@@ -933,63 +1138,87 @@ def test_requests_json_body(httpx_mock: HTTPXMock) -> None:
         assert response.headers["content-type"] == "application/json"
 
 
-def test_callback_raising_exception(httpx_mock: HTTPXMock) -> None:
-    def raise_timeout(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout(
+def test_callback_raising_exception(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    def raise_timeout(request: "httpx.Request") -> "httpx.Response":
+        raise backend.httpx.ReadTimeout(
             f"Unable to read within {request.extensions['timeout']['read']}",
             request=request,
         )
 
     httpx_mock.add_callback(raise_timeout, url="https://test_url")
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.ReadTimeout) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.ReadTimeout) as exception_info:
             client.get("https://test_url")
         assert str(exception_info.value) == "Unable to read within 5.0"
 
 
-def test_request_exception_raising(httpx_mock: HTTPXMock) -> None:
+def test_request_exception_raising(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_exception(
-        httpx.ReadTimeout("Unable to read within 5.0"), url="https://test_url"
+        backend.httpx.ReadTimeout("Unable to read within 5.0"), url="https://test_url"
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.ReadTimeout) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.ReadTimeout) as exception_info:
             client.get("https://test_url")
         assert str(exception_info.value) == "Unable to read within 5.0"
         assert exception_info.value.request is not None
 
 
-def test_non_request_exception_raising(httpx_mock: HTTPXMock) -> None:
+def test_non_request_exception_raising(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_exception(
-        httpx.HTTPError("Unable to read within 5.0"), url="https://test_url"
+        backend.httpx.HTTPError("Unable to read within 5.0"), url="https://test_url"
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.HTTPError) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.HTTPError) as exception_info:
             client.get("https://test_url")
         assert str(exception_info.value) == "Unable to read within 5.0"
 
 
-def test_callback_returning_response(httpx_mock: HTTPXMock) -> None:
-    def custom_response(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status_code=200, json={"url": str(request.url)})
+def test_callback_returning_response(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    def custom_response(request: "httpx.Request") -> "httpx.Response":
+        return backend.httpx.Response(status_code=200, json={"url": str(request.url)})
 
     httpx_mock.add_callback(custom_response, url="https://test_url")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.json() == {"url": "https://test_url"}
         assert response.headers["content-type"] == "application/json"
 
 
-def test_callback_executed_twice(httpx_mock: HTTPXMock) -> None:
-    def custom_response(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status_code=200, json=["content"])
+@pytest.mark.parametrize("return_value", [None, "not a response"])
+@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
+def test_callback_not_returning_a_response(
+    httpx_mock: HTTPXMock, return_value: str | None, backend: HTTPXBackend
+) -> None:
+    httpx_mock.add_callback(lambda request: return_value, url="https://test_url")  # type: ignore[arg-type]
+
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
+            client.get("https://test_url")
+        assert (
+            str(exception_info.value)
+            == f"Callback registered for GET request on https://test_url MUST return {backend.name}.Response"
+        )
+
+
+def test_callback_executed_twice(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
+    def custom_response(request: "httpx.Request") -> "httpx.Response":
+        return backend.httpx.Response(status_code=200, json=["content"])
 
     httpx_mock.add_callback(custom_response, is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.json() == ["content"]
         assert response.headers["content-type"] == "application/json"
@@ -999,14 +1228,16 @@ def test_callback_executed_twice(httpx_mock: HTTPXMock) -> None:
         assert response.headers["content-type"] == "application/json"
 
 
-def test_callback_registered_after_response(httpx_mock: HTTPXMock) -> None:
-    def custom_response(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status_code=200, json=["content2"])
+def test_callback_registered_after_response(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    def custom_response(request: "httpx.Request") -> "httpx.Response":
+        return backend.httpx.Response(status_code=200, json=["content2"])
 
     httpx_mock.add_response(json=["content1"])
     httpx_mock.add_callback(custom_response, is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.json() == ["content1"]
         assert response.headers["content-type"] == "application/json"
@@ -1021,14 +1252,16 @@ def test_callback_registered_after_response(httpx_mock: HTTPXMock) -> None:
         assert response.headers["content-type"] == "application/json"
 
 
-def test_response_registered_after_callback(httpx_mock: HTTPXMock) -> None:
-    def custom_response(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status_code=200, json=["content1"])
+def test_response_registered_after_callback(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    def custom_response(request: "httpx.Request") -> "httpx.Response":
+        return backend.httpx.Response(status_code=200, json=["content1"])
 
     httpx_mock.add_callback(custom_response)
     httpx_mock.add_response(json=["content2"], is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.json() == ["content1"]
         assert response.headers["content-type"] == "application/json"
@@ -1043,13 +1276,13 @@ def test_response_registered_after_callback(httpx_mock: HTTPXMock) -> None:
         assert response.headers["content-type"] == "application/json"
 
 
-def test_callback_matching_method(httpx_mock: HTTPXMock) -> None:
-    def custom_response(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status_code=200, json=["content"])
+def test_callback_matching_method(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
+    def custom_response(request: "httpx.Request") -> "httpx.Response":
+        return backend.httpx.Response(status_code=200, json=["content"])
 
     httpx_mock.add_callback(custom_response, method="GET", is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.json() == ["content"]
         assert response.headers["content-type"] == "application/json"
@@ -1063,21 +1296,26 @@ def test_request_retrieval_with_more_than_one(testdir: Testdir) -> None:
     """
     Single request cannot be returned if there is more than one matching.
     """
+    testdir.makeconftest("""
+        import pytest
+        from pytest_httpx._httpx_compat import HTTPXBackend, get_backends
+
+        @pytest.fixture(params=get_backends(), ids=lambda b: b.name)
+        def backend(request):
+            return request.param
+        """)
     testdir.makepyfile("""
-        import httpx
-        
-        
-        def test_request_retrieval_with_more_than_one(httpx_mock):
+        def test_request_retrieval_with_more_than_one(httpx_mock, backend):
             httpx_mock.add_response(is_reusable=True)
-        
-            with httpx.Client() as client:
+
+            with backend.httpx.Client() as client:
                 client.get("https://test_url", headers={"X-TEST": "test header 1"})
                 client.get("https://test_url", headers={"X-TEST": "test header 2"})
-        
-            httpx_mock.get_request(url=httpx.URL("https://test_url"))
+
+            httpx_mock.get_request(url=backend.httpx.URL("https://test_url"))
     """)
     result = testdir.runpytest()
-    result.assert_outcomes(failed=1)
+    result.assert_outcomes(failed=len(get_backends()))
     result.stdout.fnmatch_lines(
         [
             "*AssertionError: More than one request (2) matched, use get_requests instead or refine your filters."
@@ -1085,20 +1323,24 @@ def test_request_retrieval_with_more_than_one(testdir: Testdir) -> None:
     )
 
 
-def test_headers_matching(httpx_mock: HTTPXMock) -> None:
+def test_headers_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
-        match_headers={"User-Agent": f"python-httpx/{httpx.__version__}"}
+        match_headers={
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}"
+        }
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.content == b""
 
 
-def test_multi_value_headers_matching(httpx_mock: HTTPXMock) -> None:
+def test_multi_value_headers_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(match_headers={"my-custom-header": "value1, value2"})
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get(
             "https://test_url",
             headers=[("my-custom-header", "value1"), ("my-custom-header", "value2")],
@@ -1109,13 +1351,14 @@ def test_multi_value_headers_matching(httpx_mock: HTTPXMock) -> None:
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_multi_value_headers_not_matching_single_value_issued(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         match_headers={"my-custom-header": "value1"}, is_optional=True
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get(
                 "https://test_url",
                 headers=[
@@ -1133,13 +1376,14 @@ def test_multi_value_headers_not_matching_single_value_issued(
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_multi_value_headers_not_matching_multi_value_issued(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         match_headers={"my-custom-header": "value1, value2"}, is_optional=True
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get(
                 "https://test_url",
                 headers=[
@@ -1155,65 +1399,100 @@ def test_multi_value_headers_not_matching_multi_value_issued(
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_headers_matching_respect_case(httpx_mock: HTTPXMock) -> None:
+def test_headers_matching_respect_case(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
-        match_headers={"user-agent": f"python-httpx/{httpx.__version__}"},
+        match_headers={
+            "user-agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}"
+        },
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("https://test_url")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for GET request on https://test_url with {{'User-Agent': 'python-httpx/{httpx.__version__}'}} headers amongst:
-- Match any request with {{'user-agent': 'python-httpx/{httpx.__version__}'}} headers"""
+            == f"""No response can be found for GET request on https://test_url with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers amongst:
+- Match any request with {{'user-agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_headers_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_headers_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
             "Host2": "test_url",
         },
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("https://test_url")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for GET request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers amongst:
-- Match any request with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2', 'Host2': 'test_url'}} headers"""
+            == f"""No response can be found for GET request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers amongst:
+- Match any request with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2', 'Host2': 'test_url'}} headers"""
         )
 
 
-def test_content_matching(httpx_mock: HTTPXMock) -> None:
+def test_content_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(match_content=b"This is the body")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url", content=b"This is the body")
         assert response.read() == b""
 
 
-def test_proxy_matching(httpx_mock: HTTPXMock) -> None:
+def test_proxy_matching_with_authentication(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(proxy_url="http://user:pwd@my_other_proxy/")
 
-    with httpx.Client(proxy="http://user:pwd@my_other_proxy") as client:
+    with backend.httpx.Client(proxy="http://user:pwd@my_other_proxy") as client:
+        response = client.get("https://test_url")
+        assert response.read() == b""
+
+
+def test_proxy_matching_with_custom_proxy_headers(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    httpx_mock.add_response(proxy_url="http://my_test_proxy/")
+
+    with backend.httpx.Client(
+        proxy=backend.httpx.Proxy(
+            "http://my_test_proxy", headers={"X-Something": "value"}
+        )
+    ) as client:
+        response = client.get("https://test_url")
+        assert response.read() == b""
+
+
+def test_proxy_matching_with_authentication_and_custom_proxy_headers(
+    httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
+) -> None:
+    httpx_mock.add_response(proxy_url="http://user:pwd@my_other_proxy/")
+
+    with backend.httpx.Client(
+        proxy=backend.httpx.Proxy(
+            "http://user:pwd@my_other_proxy", headers={"X-Something": "value"}
+        )
+    ) as client:
         response = client.get("https://test_url")
         assert response.read() == b""
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_proxy_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_proxy_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(proxy_url="http://my_test_proxy", is_optional=True)
 
-    with httpx.Client(proxy="http://my_test_proxy") as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client(proxy="http://my_test_proxy") as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("http://test_url")
         assert (
             str(exception_info.value)
@@ -1223,11 +1502,11 @@ def test_proxy_not_matching(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_proxy_not_existing(httpx_mock: HTTPXMock) -> None:
-    httpx_mock.add_response(proxy_url="http://my_test_proxy", is_optional=True)
+def test_proxy_not_existing(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
+    httpx_mock.add_response(proxy_url="HTTP://My_Test_Proxy", is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("http://test_url")
         assert (
             str(exception_info.value)
@@ -1236,10 +1515,12 @@ def test_proxy_not_existing(httpx_mock: HTTPXMock) -> None:
         )
 
 
-def test_requests_retrieval_content_matching(httpx_mock: HTTPXMock) -> None:
+def test_requests_retrieval_content_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.post("https://test_url", content=b"This is the body")
         client.post("https://test_url2", content=b"This is the body")
         client.post("https://test_url2", content=b"This is the body2")
@@ -1247,10 +1528,12 @@ def test_requests_retrieval_content_matching(httpx_mock: HTTPXMock) -> None:
     assert len(httpx_mock.get_requests(match_content=b"This is the body")) == 2
 
 
-def test_requests_retrieval_json_matching(httpx_mock: HTTPXMock) -> None:
+def test_requests_retrieval_json_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.post("https://test_url", json=["my_str"])
         client.post("https://test_url2", json=["my_str"])
         client.post("https://test_url2", json=["my_str2"])
@@ -1258,13 +1541,17 @@ def test_requests_retrieval_json_matching(httpx_mock: HTTPXMock) -> None:
     assert len(httpx_mock.get_requests(match_json=["my_str"])) == 2
 
 
-def test_requests_retrieval_proxy_matching(httpx_mock: HTTPXMock) -> None:
+def test_requests_retrieval_proxy_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client(
+    with backend.httpx.Client(
         mounts={
-            "http://": httpx.HTTPTransport(proxy="http://my_test_proxy"),
-            "https://": httpx.HTTPTransport(proxy="http://user:pwd@my_other_proxy"),
+            "http://": backend.httpx.HTTPTransport(proxy="http://my_test_proxy"),
+            "https://": backend.httpx.HTTPTransport(
+                proxy="http://user:pwd@my_other_proxy"
+            ),
         }
     ) as client:
         client.get("https://test_url")
@@ -1276,13 +1563,17 @@ def test_requests_retrieval_proxy_matching(httpx_mock: HTTPXMock) -> None:
     )
 
 
-def test_request_retrieval_proxy_matching(httpx_mock: HTTPXMock) -> None:
+def test_request_retrieval_proxy_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client(
+    with backend.httpx.Client(
         mounts={
-            "http://": httpx.HTTPTransport(proxy="http://my_test_proxy"),
-            "https://": httpx.HTTPTransport(proxy="http://user:pwd@my_other_proxy"),
+            "http://": backend.httpx.HTTPTransport(proxy="http://my_test_proxy"),
+            "https://": backend.httpx.HTTPTransport(
+                proxy="http://user:pwd@my_other_proxy"
+            ),
         }
     ) as client:
         client.get("https://test_url")
@@ -1292,10 +1583,12 @@ def test_request_retrieval_proxy_matching(httpx_mock: HTTPXMock) -> None:
     assert httpx_mock.get_request(proxy_url="http://my_test_proxy/")
 
 
-def test_requests_retrieval_files_and_data_matching(httpx_mock: HTTPXMock) -> None:
+def test_requests_retrieval_files_and_data_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.put(
             "https://test_url",
             files={"name": ("file_name", b"File content")},
@@ -1323,10 +1616,12 @@ def test_requests_retrieval_files_and_data_matching(httpx_mock: HTTPXMock) -> No
     )
 
 
-def test_request_retrieval_files_and_data_matching(httpx_mock: HTTPXMock) -> None:
+def test_request_retrieval_files_and_data_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.put(
             "https://test_url",
             files={"name": ("file_name", b"File content")},
@@ -1341,10 +1636,12 @@ def test_request_retrieval_files_and_data_matching(httpx_mock: HTTPXMock) -> Non
     )
 
 
-def test_requests_retrieval_extensions_matching(httpx_mock: HTTPXMock) -> None:
+def test_requests_retrieval_extensions_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.get("https://test_url")
         client.get("https://test_url2", timeout=10)
         client.get("https://test_url2", timeout=10)
@@ -1360,11 +1657,13 @@ def test_requests_retrieval_extensions_matching(httpx_mock: HTTPXMock) -> None:
     )
 
 
-def test_request_retrieval_extensions_matching(httpx_mock: HTTPXMock) -> None:
+def test_request_retrieval_extensions_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(is_reusable=True)
 
-    with httpx.Client() as client:
-        client.get("https://test_url", timeout=httpx.Timeout(5, read=10))
+    with backend.httpx.Client() as client:
+        client.get("https://test_url", timeout=backend.httpx.Timeout(5, read=10))
         client.get("https://test_url2", timeout=10)
         client.get("http://test_url2", timeout=10)
 
@@ -1374,11 +1673,11 @@ def test_request_retrieval_extensions_matching(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_content_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_content_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(match_content=b"This is the body", is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body2")
         assert (
             str(exception_info.value)
@@ -1422,28 +1721,28 @@ def test_match_content_and_match_files_error(httpx_mock: HTTPXMock) -> None:
     )
 
 
-def test_json_matching(httpx_mock: HTTPXMock) -> None:
+def test_json_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(match_json={"a": 1, "b": 2})
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url", json={"b": 2, "a": 1})
         assert response.read() == b""
 
 
-def test_json_partial_matching(httpx_mock: HTTPXMock) -> None:
+def test_json_partial_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(match_json={"a": 1, "b": ANY})
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url", json={"b": 2, "a": 1})
         assert response.read() == b""
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_json_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_json_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(match_json={"a": 1, "b": 2}, is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", json={"c": 3, "b": 2, "a": 1})
         assert (
             str(exception_info.value)
@@ -1453,15 +1752,17 @@ def test_json_not_matching(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_headers_and_json_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_headers_and_json_not_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         match_json={"a": 1, "b": 2},
         match_headers={"foo": "bar"},
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", json={"c": 3, "b": 2, "a": 1})
         assert (
             str(exception_info.value)
@@ -1471,11 +1772,11 @@ def test_headers_and_json_not_matching(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_match_json_invalid_json(httpx_mock: HTTPXMock) -> None:
+def test_match_json_invalid_json(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(match_json={"a": 1, "b": 2}, is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"<test>foobar</test>")
         assert (
             str(exception_info.value)
@@ -1484,88 +1785,146 @@ def test_match_json_invalid_json(httpx_mock: HTTPXMock) -> None:
         )
 
 
-def test_headers_and_content_matching(httpx_mock: HTTPXMock) -> None:
+@pytest.mark.parametrize("content", [b'{"a":"\xff"}', b'{"a":"\xc3"}'])
+@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
+def test_match_json_invalid_utf8(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend, content: bytes
+) -> None:
+    httpx_mock.add_response(match_json={"a": "value"})
+
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
+            client.post("https://test_url", content=content)
+        assert exception_info.value.request.content == content
+        assert "No response can be found" in str(exception_info.value)
+
+        response = client.post("https://test_url", json={"a": "value"})
+        assert response.status_code == 200
+
+
+def test_match_json_binary_content_fallback(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    httpx_mock.add_response(match_json={"a": "value"}, status_code=201)
+    httpx_mock.add_response(match_content=b"\xff", status_code=202)
+
+    with backend.httpx.Client() as client:
+        response = client.post("https://test_url", content=b"\xff")
+        assert response.status_code == 202
+        response = client.post("https://test_url", json={"a": "value"})
+        assert response.status_code == 201
+
+
+def test_requests_retrieval_json_matching_with_binary_content(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
+    httpx_mock.add_response(is_reusable=True)
+
+    with backend.httpx.Client() as client:
+        binary_request = client.post("https://test_url", content=b"\xff").request
+        json_request = client.post("https://test_url", json={"a": "value"}).request
+
+    assert httpx_mock.get_requests(match_json={"a": "value"}) == [json_request]
+    assert httpx_mock.get_request(match_json={"a": "value"}) is json_request
+    assert httpx_mock.get_request(match_content=b"\xff") is binary_request
+
+
+def test_headers_and_content_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
-        match_headers={"User-Agent": f"python-httpx/{httpx.__version__}"},
+        match_headers={
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}"
+        },
         match_content=b"This is the body",
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url", content=b"This is the body")
         assert response.content == b""
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_headers_not_matching_and_content_matching(httpx_mock: HTTPXMock) -> None:
+def test_headers_not_matching_and_content_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match any request with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match any request with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_headers_matching_and_content_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_headers_matching_and_content_not_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match any request with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match any request with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_headers_and_content_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_headers_and_content_not_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match any request with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match any request with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
         )
 
 
-def test_url_and_headers_and_content_matching(httpx_mock: HTTPXMock) -> None:
+def test_url_and_headers_and_content_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url",
-        match_headers={"User-Agent": f"python-httpx/{httpx.__version__}"},
+        match_headers={
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}"
+        },
         match_content=b"This is the body",
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url", content=b"This is the body")
         assert response.content == b""
 
@@ -1573,154 +1932,165 @@ def test_url_and_headers_and_content_matching(httpx_mock: HTTPXMock) -> None:
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_headers_not_matching_and_url_and_content_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match any request on https://test_url with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match any request on https://test_url with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_url_and_headers_not_matching_and_content_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url2",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match any request on https://test_url2 with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match any request on https://test_url2 with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_url_and_headers_matching_and_content_not_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match any request on https://test_url with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match any request on https://test_url with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_headers_matching_and_url_and_content_not_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url2",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match any request on https://test_url2 with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match any request on https://test_url2 with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_url_matching_and_headers_and_content_not_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match any request on https://test_url with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match any request on https://test_url with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_url_and_headers_and_content_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_url_and_headers_and_content_not_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url2",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match any request on https://test_url2 with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match any request on https://test_url2 with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
         )
 
 
-def test_method_and_url_and_headers_and_content_matching(httpx_mock: HTTPXMock) -> None:
+def test_method_and_url_and_headers_and_content_matching(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         method="POST",
-        match_headers={"User-Agent": f"python-httpx/{httpx.__version__}"},
+        match_headers={
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}"
+        },
         match_content=b"This is the body",
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.post("https://test_url", content=b"This is the body")
         assert response.content == b""
 
@@ -1728,255 +2098,274 @@ def test_method_and_url_and_headers_and_content_matching(httpx_mock: HTTPXMock) 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_headers_not_matching_and_method_and_url_and_content_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         method="POST",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match POST request on https://test_url with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match POST request on https://test_url with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_url_and_headers_not_matching_and_method_and_content_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url2",
         method="POST",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match POST request on https://test_url2 with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match POST request on https://test_url2 with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_method_and_url_and_headers_matching_and_content_not_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         method="POST",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match POST request on https://test_url with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match POST request on https://test_url with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_method_and_headers_matching_and_url_and_content_not_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url2",
         method="POST",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match POST request on https://test_url2 with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match POST request on https://test_url2 with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url'}} headers and b'This is the body2' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_method_and_url_matching_and_headers_and_content_not_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url",
         method="POST",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match POST request on https://test_url with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match POST request on https://test_url with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_method_matching_and_url_and_headers_and_content_not_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url2",
         method="POST",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match POST request on https://test_url2 with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match POST request on https://test_url2 with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
         )
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_method_and_url_and_headers_and_content_not_matching(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(
         url="https://test_url2",
         method="PUT",
         match_headers={
-            "User-Agent": f"python-httpx/{httpx.__version__}",
+            "User-Agent": f"python-{backend.httpx.__name__}/{backend.httpx.__version__}",
             "Host": "test_url2",
         },
         match_content=b"This is the body2",
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.post("https://test_url", content=b"This is the body")
         assert (
             str(exception_info.value)
-            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-httpx/{httpx.__version__}'}} headers and b'This is the body' body amongst:
-- Match PUT request on https://test_url2 with {{'User-Agent': 'python-httpx/{httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
+            == f"""No response can be found for POST request on https://test_url with {{'Host': 'test_url', 'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}'}} headers and b'This is the body' body amongst:
+- Match PUT request on https://test_url2 with {{'User-Agent': 'python-{backend.httpx.__name__}/{backend.httpx.__version__}', 'Host': 'test_url2'}} headers and b'This is the body2' body"""
         )
 
 
-def test_header_as_str_tuple_list(httpx_mock: HTTPXMock) -> None:
+def test_header_as_str_tuple_list(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         headers=[("set-cookie", "key=value"), ("set-cookie", "key2=value2")]
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
 
     assert dict(response.cookies) == {"key": "value", "key2": "value2"}
 
 
-def test_header_as_bytes_tuple_list(httpx_mock: HTTPXMock) -> None:
+def test_header_as_bytes_tuple_list(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(
         headers=[(b"set-cookie", b"key=value"), (b"set-cookie", b"key2=value2")]
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
 
     assert dict(response.cookies) == {"key": "value", "key2": "value2"}
 
 
-def test_header_as_bytes_dict(httpx_mock: HTTPXMock) -> None:
+def test_header_as_bytes_dict(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(headers={b"set-cookie": b"key=value"})
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
 
     assert dict(response.cookies) == {"key": "value"}
 
 
-def test_header_as_httpx_headers(httpx_mock: HTTPXMock) -> None:
-    httpx_mock.add_response(headers=httpx.Headers({"set-cookie": "key=value"}))
+def test_header_as_httpx_headers(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
+    httpx_mock.add_response(headers=backend.httpx.Headers({"set-cookie": "key=value"}))
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
 
     assert dict(response.cookies) == {"key": "value"}
 
 
-def test_elapsed_when_add_response(httpx_mock: HTTPXMock) -> None:
+def test_elapsed_when_add_response(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response()
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
     assert response.elapsed is not None
 
 
-def test_elapsed_when_add_callback(httpx_mock: HTTPXMock) -> None:
+def test_elapsed_when_add_callback(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_callback(
-        callback=lambda req: httpx.Response(status_code=200, json={"foo": "bar"})
+        callback=lambda req: backend.httpx.Response(
+            status_code=200, json={"foo": "bar"}
+        )
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
     assert response.elapsed is not None
 
 
-def test_non_ascii_url_response(httpx_mock: HTTPXMock) -> None:
+def test_non_ascii_url_response(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(url="https://test_url?query_type=数据")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url?query_type=数据")
     assert response.content == b""
 
 
-def test_url_encoded_matching_response(httpx_mock: HTTPXMock) -> None:
+def test_url_encoded_matching_response(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url?a=%E6%95%B0%E6%8D%AE")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url?a=数据")
     assert response.content == b""
 
 
-def test_reset_is_removing_requests(httpx_mock: HTTPXMock) -> None:
+def test_reset_is_removing_requests(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response()
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.get("https://test_url")
 
     assert len(httpx_mock.get_requests()) == 1
@@ -1985,14 +2374,14 @@ def test_reset_is_removing_requests(httpx_mock: HTTPXMock) -> None:
     assert len(httpx_mock.get_requests()) == 0
 
 
-def test_mutating_json(httpx_mock: HTTPXMock) -> None:
+def test_mutating_json(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     mutating_json = {"content": "request 1"}
     httpx_mock.add_response(json=mutating_json)
 
     mutating_json["content"] = "request 2"
     httpx_mock.add_response(json=mutating_json)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
         assert response.json() == {"content": "request 1"}
 
@@ -2000,23 +2389,23 @@ def test_mutating_json(httpx_mock: HTTPXMock) -> None:
         assert response.json() == {"content": "request 2"}
 
 
-def test_custom_transport(httpx_mock: HTTPXMock) -> None:
-    class CustomTransport(httpx.HTTPTransport):
-        def __init__(self, prefix: str, *args, **kwargs):
+def test_custom_transport(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
+    class CustomTransport(backend.httpx.HTTPTransport):  # type: ignore[name-defined, misc]
+        def __init__(self, prefix: str, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             self.prefix = prefix
 
         def handle_request(
             self,
-            request: httpx.Request,
-        ) -> httpx.Response:
+            request: "httpx.Request",
+        ) -> "httpx.Response":
             httpx_response = super().handle_request(request)
             httpx_response.headers["x-prefix"] = self.prefix
             return httpx_response
 
     httpx_mock.add_response()
 
-    with httpx.Client(transport=CustomTransport(prefix="test")) as client:
+    with backend.httpx.Client(transport=CustomTransport(prefix="test")) as client:
         response = client.post("https://test_url", content=b"This is the body")
         assert response.read() == b""
         assert response.headers["x-prefix"] == "test"
@@ -2024,6 +2413,7 @@ def test_custom_transport(httpx_mock: HTTPXMock) -> None:
 
 def test_response_selection_content_matching_with_iterable(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(match_content=b"full content 1", content=b"matched 1")
     httpx_mock.add_response(match_content=b"full content 2", content=b"matched 2")
@@ -2040,7 +2430,7 @@ def test_response_selection_content_matching_with_iterable(
         yield b"content"
         yield b" 2"
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response_2 = client.put("https://test_url", content=stream_content_2())
         response_1 = client.put("https://test_url", content=stream_content_1())
     assert response_1.content == b"matched 1"
@@ -2049,6 +2439,7 @@ def test_response_selection_content_matching_with_iterable(
 
 def test_request_selection_content_matching_with_iterable(
     httpx_mock: HTTPXMock,
+    backend: HTTPXBackend,
 ) -> None:
     httpx_mock.add_response(match_content=b"full content 1")
     httpx_mock.add_response(match_content=b"full content 2")
@@ -2065,36 +2456,36 @@ def test_request_selection_content_matching_with_iterable(
         yield b"content"
         yield b" 2"
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         client.put("https://test_url_2", content=stream_content_2())
         client.put("https://test_url_1", content=stream_content_1())
-    assert (
-        httpx_mock.get_request(match_content=b"full content 1").url
-        == "https://test_url_1"
-    )
-    assert (
-        httpx_mock.get_request(match_content=b"full content 2").url
-        == "https://test_url_2"
-    )
+
+    request1 = httpx_mock.get_request(match_content=b"full content 1")
+    assert request1 is not None
+    assert request1.url == "https://test_url_1"
+
+    request2 = httpx_mock.get_request(match_content=b"full content 2")
+    assert request2 is not None
+    assert request2.url == "https://test_url_2"
 
 
-def test_files_matching(httpx_mock: HTTPXMock) -> None:
+def test_files_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(match_files={"name": ("file_name", b"File content")})
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.put(
             "https://test_url", files={"name": ("file_name", b"File content")}
         )
     assert response.content == b""
 
 
-def test_files_and_data_matching(httpx_mock: HTTPXMock) -> None:
+def test_files_and_data_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         match_files={"name": ("file_name", b"File content")},
         match_data={"field": "value"},
     )
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.put(
             "https://test_url",
             files={"name": ("file_name", b"File content")},
@@ -2104,7 +2495,9 @@ def test_files_and_data_matching(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_files_not_matching_name(httpx_mock: HTTPXMock, monkeypatch) -> None:
+def test_files_not_matching_name(
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch, backend: HTTPXBackend
+) -> None:
     # Ensure generated boundary will be fbe495efe4cd41b941ca13e254d6b018
     monkeypatch.setattr(
         os,
@@ -2116,8 +2509,8 @@ def test_files_not_matching_name(httpx_mock: HTTPXMock, monkeypatch) -> None:
         match_files={"name2": ("file_name", b"File content")}, is_optional=True
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.put(
                 "https://test_url", files={"name1": ("file_name", b"File content")}
             )
@@ -2129,7 +2522,9 @@ def test_files_not_matching_name(httpx_mock: HTTPXMock, monkeypatch) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_files_not_matching_file_name(httpx_mock: HTTPXMock, monkeypatch) -> None:
+def test_files_not_matching_file_name(
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch, backend: HTTPXBackend
+) -> None:
     # Ensure generated boundary will be fbe495efe4cd41b941ca13e254d6b018
     monkeypatch.setattr(
         os,
@@ -2141,8 +2536,8 @@ def test_files_not_matching_file_name(httpx_mock: HTTPXMock, monkeypatch) -> Non
         match_files={"name": ("file_name2", b"File content")}, is_optional=True
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.put(
                 "https://test_url", files={"name": ("file_name1", b"File content")}
             )
@@ -2154,7 +2549,9 @@ def test_files_not_matching_file_name(httpx_mock: HTTPXMock, monkeypatch) -> Non
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_files_not_matching_content(httpx_mock: HTTPXMock, monkeypatch) -> None:
+def test_files_not_matching_content(
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch, backend: HTTPXBackend
+) -> None:
     # Ensure generated boundary will be fbe495efe4cd41b941ca13e254d6b018
     monkeypatch.setattr(
         os,
@@ -2166,8 +2563,8 @@ def test_files_not_matching_content(httpx_mock: HTTPXMock, monkeypatch) -> None:
         match_files={"name": ("file_name", b"File content2")}, is_optional=True
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.put(
                 "https://test_url", files={"name": ("file_name", b"File content1")}
             )
@@ -2180,7 +2577,7 @@ def test_files_not_matching_content(httpx_mock: HTTPXMock, monkeypatch) -> None:
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_files_matching_but_data_not_matching(
-    httpx_mock: HTTPXMock, monkeypatch
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch, backend: HTTPXBackend
 ) -> None:
     # Ensure generated boundary will be fbe495efe4cd41b941ca13e254d6b018
     monkeypatch.setattr(
@@ -2195,8 +2592,8 @@ def test_files_matching_but_data_not_matching(
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.put(
                 "https://test_url", files={"name": ("file_name", b"File content")}
             )
@@ -2217,25 +2614,27 @@ def test_data_without_files(httpx_mock: HTTPXMock) -> None:
     )
 
 
-def test_timeout_matching(httpx_mock: HTTPXMock) -> None:
+def test_timeout_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         match_extensions={"timeout": {"connect": 5, "read": 5, "write": 10, "pool": 5}}
     )
 
-    with httpx.Client() as client:
-        response = client.put("https://test_url", timeout=httpx.Timeout(5, write=10))
+    with backend.httpx.Client() as client:
+        response = client.put(
+            "https://test_url", timeout=backend.httpx.Timeout(5, write=10)
+        )
     assert response.content == b""
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_timeout_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_timeout_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(
         match_extensions={"timeout": {"connect": 5, "read": 5, "write": 10, "pool": 5}},
         is_optional=True,
     )
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("https://test_url", extensions={"test": "value"})
         assert (
             str(exception_info.value)
@@ -2244,10 +2643,10 @@ def test_timeout_not_matching(httpx_mock: HTTPXMock) -> None:
         )
 
 
-def test_extensions_matching(httpx_mock: HTTPXMock) -> None:
+def test_extensions_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(match_extensions={"test": "value"})
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.put(
             "https://test_url", extensions={"test": "value", "test2": "value2"}
         )
@@ -2255,11 +2654,11 @@ def test_extensions_matching(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
-def test_extensions_not_matching(httpx_mock: HTTPXMock) -> None:
+def test_extensions_not_matching(httpx_mock: HTTPXMock, backend: HTTPXBackend) -> None:
     httpx_mock.add_response(match_extensions={"test": "value"}, is_optional=True)
 
-    with httpx.Client() as client:
-        with pytest.raises(httpx.TimeoutException) as exception_info:
+    with backend.httpx.Client() as client:
+        with pytest.raises(backend.httpx.TimeoutException) as exception_info:
             client.get("https://test_url", extensions={"test": "value2"})
         assert (
             str(exception_info.value)
@@ -2268,22 +2667,26 @@ def test_extensions_not_matching(httpx_mock: HTTPXMock) -> None:
         )
 
 
-def test_optional_response_not_matched(httpx_mock: HTTPXMock) -> None:
+def test_optional_response_not_matched(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     # This response is optional and the fact that it was never requested should not trigger anything
     httpx_mock.add_response(url="https://test_url", is_optional=True)
     httpx_mock.add_response(url="https://test_url2")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url2")
     assert response.content == b""
 
 
-def test_optional_response_matched(httpx_mock: HTTPXMock) -> None:
+def test_optional_response_matched(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     # This response is optional and the fact that it was never requested should not trigger anything
     httpx_mock.add_response(url="https://test_url", is_optional=True)
     httpx_mock.add_response(url="https://test_url2")
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response1 = client.get("https://test_url")
         response2 = client.get("https://test_url2")
     assert response1.content == b""
@@ -2291,30 +2694,46 @@ def test_optional_response_matched(httpx_mock: HTTPXMock) -> None:
 
 
 @pytest.mark.httpx_mock(assert_all_responses_were_requested=False)
-def test_mandatory_response_matched(httpx_mock: HTTPXMock) -> None:
+def test_mandatory_response_matched(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     # This response is optional and the fact that it was never requested should not trigger anything
     httpx_mock.add_response(url="https://test_url")
     # This response MUST be requested (overrides global settings via marker)
     httpx_mock.add_response(url="https://test_url2", is_optional=False)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url2")
     assert response.content == b""
 
 
-def test_multi_response_matched_once(httpx_mock: HTTPXMock) -> None:
+def test_multi_response_matched_once(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url", is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response = client.get("https://test_url")
     assert response.content == b""
 
 
-def test_multi_response_matched_twice(httpx_mock: HTTPXMock) -> None:
+def test_multi_response_matched_twice(
+    httpx_mock: HTTPXMock, backend: HTTPXBackend
+) -> None:
     httpx_mock.add_response(url="https://test_url", is_reusable=True)
 
-    with httpx.Client() as client:
+    with backend.httpx.Client() as client:
         response1 = client.get("https://test_url")
         response2 = client.get("https://test_url")
     assert response1.content == b""
     assert response2.content == b""
+
+
+def test_invalid_url(httpx_mock: HTTPXMock) -> None:
+    with pytest.raises(get_backends()[0].httpx.InvalidURL):
+        httpx_mock.add_response(url="https://test_url:invalid")
+
+
+def test_invalid_proxy_url(httpx_mock: HTTPXMock) -> None:
+    with pytest.raises(get_backends()[0].httpx.InvalidURL):
+        httpx_mock.add_response(proxy_url="https://test_url:invalid")

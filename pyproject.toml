@@ -4,10 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pytest-httpx"
-description = "Send responses to httpx."
+description = "Send responses to httpx2 and httpx."
 readme = "README.md"
-requires-python = ">=3.10"
-license = {file = "LICENSE"}
+requires-python = ">=3.11"
+license = "MIT"
+license-files = [
+    "LICENSE.txt",
+]
 authors = [
     { name = "Colin Bounouar", email = "github.coping055@passinbox.com" },
 ]
@@ -15,6 +18,7 @@ maintainers = [
     { name = "Colin Bounouar", email = "github.coping055@passinbox.com" },
 ]
 keywords = [
+    "httpx2",
     "httpx",
     "pytest",
     "testing",
@@ -23,21 +27,19 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Framework :: Pytest",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Natural Language :: English",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Software Development :: Build Tools",
     "Typing :: Typed",
 ]
 dependencies = [
-    "httpx==0.28.*",
     "pytest==9.*",
 ]
 dynamic = ["version"]
@@ -49,11 +51,17 @@ changelog = "https://github.com/Colin-b/pytest_httpx/blob/master/CHANGELOG.md"
 issues = "https://github.com/Colin-b/pytest_httpx/issues"
 
 [project.optional-dependencies]
+httpx2 = ["httpx2==2.*"]
+httpx = ["httpx>=0.28,<1"]
 testing = [
     # Used to check coverage
     "pytest-cov==7.*",
     # Used to run async tests
     "pytest-asyncio==1.*",
+]
+dev = [
+    "pytest-httpx[testing,httpx2,httpx]",
+    "tox==4.*"
 ]
 
 [project.entry-points.pytest11]
@@ -63,8 +71,21 @@ pytest_httpx = "pytest_httpx"
 version = {attr = "pytest_httpx.version.__version__"}
 
 [tool.pytest]
-# Silence deprecation warnings about option "asyncio_default_fixture_loop_scope"
+asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+addopts = ["--cov=pytest_httpx", "--runpytest=subprocess"]
+
+[tool.mypy]
+strict = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+warn_return_any = false
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
 
 [tool.coverage.run]
+branch = true
 patch = ["subprocess"]

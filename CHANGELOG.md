@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-25
+### Added
+- Explicit support for python `3.15`.
+- Support for `httpx2`. `httpx` is still supported, and you can use either of them or both at the same time.
+
+### Fixed
+- `match_params` now preserves `unittest.mock.ANY` inside tuple values, as it already does for lists.
+- Sending a non UTF8 body while having a `json` matcher registered will not raise a `UnicodeDecodeError` anymore.
+- `match_params` is now handling `bool`, `int` and `float` values in addition to `str`. Only str values were previously expected.
+- A meaningful error will now be returned when a callback that does not return an `httpx.Response` is called.
+- Responses with a `Content-Encoding` (such as `gzip`) provided via `content` can now be read by the client. They previously failed with `httpx.DecodingError`.
+
+### Changed
+- `httpx` is not a dependency anymore, so it is neither installed automatically nor pinned. You now have to install `httpx2` and/or `httpx` yourself, or via the `httpx2` and/or `httpx` extras (the `httpx` extra requires at least version `0.28`, and lower than `1`).
+- `httpx_mock.get_request` and `httpx_mock.get_requests` are now typed as returning `httpx2.Request` or `httpx.Request`. Type checkers might require you to narrow the type if both libraries are installed.
+
+### Removed
+- python `3.10` is not supported anymore.
+
 ## [0.36.2] - 2026-04-09
 ### Fixed
 - Document how to ignore query parameters while matching on URL.
@@ -50,11 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `non_mocked_hosts` option is not available anymore. Use `should_mock` instead as in the following sample:
   ```python
   import pytest
-  
+
   @pytest.mark.httpx_mock(non_mocked_hosts=["my_local_test_host"])
   def test_previous_behavior(httpx_mock):
       ...
-  
+
   @pytest.mark.httpx_mock(should_mock=lambda request: request.url.host not in ["my_local_test_host"])
   def test_new_behavior(httpx_mock):
       ...
@@ -106,7 +125,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ```python
   # Apply marker to whole module
   pytestmark = pytest.mark.httpx_mock(assert_all_responses_were_requested=False)
-  
+
   # Or to specific tests
   @pytest.mark.httpx_mock(non_mocked_hosts=[...])
   def test_foo(httpx_mock):
@@ -175,7 +194,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.23.1] - 2023-08-02
 ### Fixed
-- Version `0.23.0` introduced a regression removing the support for mutating json content provided in `httpx_mock.add_response`. 
+- Version `0.23.0` introduced a regression removing the support for mutating json content provided in `httpx_mock.add_response`.
   - This is fixed, you can now expect the JSON return being as it was when provided to `httpx_mock.add_response`:
 ```python
     mutating_json = {"content": "request 1"}
@@ -429,7 +448,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - First release, should be considered as unstable for now as design might change.
 
-[Unreleased]: https://github.com/Colin-b/pytest_httpx/compare/0.36.2...HEAD
+[Unreleased]: https://github.com/Colin-b/pytest_httpx/compare/1.0.0...HEAD
+[1.0.0]: https://github.com/Colin-b/pytest_httpx/compare/0.36.2...1.0.0
 [0.36.2]: https://github.com/Colin-b/pytest_httpx/compare/v0.36.0...0.36.2
 [0.36.0]: https://github.com/Colin-b/pytest_httpx/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/Colin-b/pytest_httpx/compare/v0.34.0...v0.35.0

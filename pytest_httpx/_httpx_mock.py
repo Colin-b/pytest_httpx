@@ -1,14 +1,33 @@
 import copy
 import inspect
-from typing import Union, Optional, Callable, Any, NoReturn
-from collections.abc import Awaitable
-
-import httpx
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from pytest_httpx import _httpx_internals
+from pytest_httpx._httpx_compat import HTTPXBackend, get_backend
 from pytest_httpx._options import _HTTPXMockOptions
 from pytest_httpx._pretty_print import RequestDescription
 from pytest_httpx._request_matcher import _RequestMatcher
+
+if TYPE_CHECKING:
+    import httpx
+    import httpx2
+
+
+Callback: TypeAlias = (
+    Callable[
+        ["httpx.Request"],
+        "httpx.Response | None | Awaitable[httpx.Response | None]",
+    ]
+    | Callable[
+        ["httpx2.Request"],
+        "httpx2.Response | None | Awaitable[httpx2.Response | None]",
+    ]
+    | Callable[
+        ["httpx.Request | httpx2.Request"],
+        "httpx.Response | httpx2.Response | None | Awaitable[httpx.Response | httpx2.Response | None]",
+    ]
+)
 
 
 class HTTPXMock:
@@ -20,29 +39,24 @@ class HTTPXMock:
         """Private and subject to breaking changes without notice."""
         self._options = options
         self._requests: list[
-            tuple[Union[httpx.HTTPTransport, httpx.AsyncHTTPTransport], httpx.Request]
+            tuple[_httpx_internals.Transport, httpx.Request | httpx2.Request]
         ] = []
         self._callbacks: list[
             tuple[
                 _RequestMatcher,
-                Callable[
-                    [httpx.Request],
-                    Union[
-                        Optional[httpx.Response], Awaitable[Optional[httpx.Response]]
-                    ],
-                ],
+                Callback,
             ]
         ] = []
-        self._requests_not_matched: list[httpx.Request] = []
+        self._requests_not_matched: list[httpx.Request | httpx2.Request] = []
 
     def add_response(
         self,
         status_code: int = 200,
         http_version: str = "HTTP/1.1",
-        headers: Optional[_httpx_internals.HeaderTypes] = None,
-        content: Optional[bytes] = None,
-        text: Optional[str] = None,
-        html: Optional[str] = None,
+        headers: _httpx_internals.HeaderTypes | None = None,
+        content: bytes | None = None,
+        text: str | None = None,
+        html: str | None = None,
         stream: Any = None,
         json: Any = None,
         **matchers: Any,
@@ -59,25 +73,28 @@ class HTTPXMock:
         :param stream: HTTP body of the response (as httpx.SyncByteStream or httpx.AsyncByteStream) as stream content.
         :param json: HTTP body of the response (if JSON should be used as content type) if data is not provided.
         :param url: Full URL identifying the request(s) to match. Use in addition to match_params if you do not want to provide query parameters as part of the URL.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param method: HTTP method identifying the request(s) to match.
         :param proxy_url: Full proxy URL identifying the request(s) to match.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param match_headers: HTTP headers identifying the request(s) to match. Must be a dictionary.
         :param match_content: Full HTTP body identifying the request(s) to match. Must be bytes.
         :param match_json: JSON decoded HTTP body identifying the request(s) to match. Must be JSON encodable.
         :param match_data: Multipart data (excluding files) identifying the request(s) to match. Must be a dictionary.
-        :param match_files: Multipart files identifying the request(s) to match. Refer to httpx documentation for more information on supported values: https://www.python-httpx.org/advanced/clients/#multipart-file-encoding
+        :param match_files: Multipart files identifying the request(s) to match. Refer to httpx2 documentation for more information on supported values: https://pydantic.dev/docs/httpx2/advanced/clients/#multipart-file-encoding
         :param match_extensions: Extensions identifying the request(s) to match. Must be a dictionary.
-        :param match_params: Query string parameters identifying the request(s) to match (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str values (or a list of str values if parameter is provided more than once).
+        :param match_params: Query string parameters identifying the request(s) to match (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str, bool, int or float values (or a list of values if parameter is provided more than once).
         :param is_optional: True will mark this response as optional, False will expect a request matching it. Must be a boolean. Default to the opposite of assert_all_responses_were_requested option value (itself defaulting to True, meaning this parameter default to False).
         :param is_reusable: True will allow re-using this response even if it already matched, False prevent re-using it. Must be a boolean. Default to the can_send_already_matched_responses option value (itself defaulting to False).
         """
 
         json = copy.deepcopy(json) if json is not None else None
 
-        def response_callback(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(
+        def response_callback(
+            request: "httpx.Request | httpx2.Request",
+        ) -> "httpx.Response | httpx2.Response":
+            backend = get_backend(request)
+            response: httpx.Response | httpx2.Response = backend.httpx.Response(
                 status_code=status_code,
                 extensions={"http_version": http_version.encode("ascii")},
                 headers=headers,
@@ -87,34 +104,32 @@ class HTTPXMock:
                 html=html,
                 stream=stream,
             )
+            return response
 
         self.add_callback(response_callback, **matchers)
 
     def add_callback(
         self,
-        callback: Callable[
-            [httpx.Request],
-            Union[Optional[httpx.Response], Awaitable[Optional[httpx.Response]]],
-        ],
+        callback: Callback,
         **matchers: Any,
     ) -> None:
         """
         Mock the action that will take place if a request match.
 
         :param callback: The callable that will be called upon reception of the matched request.
-        It must expect one parameter, the received httpx.Request and should return a httpx.Response.
+        It must expect one parameter, the received httpx2.Request (or httpx.Request) and should return a httpx2.Response (or httpx.Response).
         :param url: Full URL identifying the request(s) to match. Use in addition to match_params if you do not want to provide query parameters as part of the URL.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param method: HTTP method identifying the request(s) to match.
         :param proxy_url: Full proxy URL identifying the request(s) to match.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param match_headers: HTTP headers identifying the request(s) to match. Must be a dictionary.
         :param match_content: Full HTTP body identifying the request(s) to match. Must be bytes.
         :param match_json: JSON decoded HTTP body identifying the request(s) to match. Must be JSON encodable.
         :param match_data: Multipart data (excluding files) identifying the request(s) to match. Must be a dictionary.
-        :param match_files: Multipart files identifying the request(s) to match. Refer to httpx documentation for more information on supported values: https://www.python-httpx.org/advanced/clients/#multipart-file-encoding
+        :param match_files: Multipart files identifying the request(s) to match. Refer to httpx2 documentation for more information on supported values: https://pydantic.dev/docs/httpx2/advanced/clients/#multipart-file-encoding
         :param match_extensions: Extensions identifying the request(s) to match. Must be a dictionary.
-        :param match_params: Query string parameters identifying the request(s) to match (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str values (or a list of str values if parameter is provided more than once).
+        :param match_params: Query string parameters identifying the request(s) to match (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str, bool, int or float values (or a list of values if parameter is provided more than once).
         :param is_optional: True will mark this callback as optional, False will expect a request matching it. Must be a boolean. Default to the opposite of assert_all_responses_were_requested option value (itself defaulting to True, meaning this parameter default to False).
         :param is_reusable: True will allow re-using this callback even if it already matched, False prevent re-using it. Must be a boolean. Default to the can_send_already_matched_responses option value (itself defaulting to False).
         """
@@ -126,23 +141,25 @@ class HTTPXMock:
 
         :param exception: The exception that will be raised upon reception of the matched request.
         :param url: Full URL identifying the request(s) to match. Use in addition to match_params if you do not want to provide query parameters as part of the URL.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param method: HTTP method identifying the request(s) to match.
         :param proxy_url: Full proxy URL identifying the request(s) to match.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param match_headers: HTTP headers identifying the request(s) to match. Must be a dictionary.
         :param match_content: Full HTTP body identifying the request(s) to match. Must be bytes.
         :param match_json: JSON decoded HTTP body identifying the request(s) to match. Must be JSON encodable.
         :param match_data: Multipart data (excluding files) identifying the request(s) to match. Must be a dictionary.
-        :param match_files: Multipart files identifying the request(s) to match. Refer to httpx documentation for more information on supported values: https://www.python-httpx.org/advanced/clients/#multipart-file-encoding
+        :param match_files: Multipart files identifying the request(s) to match. Refer to httpx2 documentation for more information on supported values: https://pydantic.dev/docs/httpx2/advanced/clients/#multipart-file-encoding
         :param match_extensions: Extensions identifying the request(s) to match. Must be a dictionary.
-        :param match_params: Query string parameters identifying the request(s) to match (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str values (or a list of str values if parameter is provided more than once).
+        :param match_params: Query string parameters identifying the request(s) to match (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str, bool, int or float values (or a list of values if parameter is provided more than once).
         :param is_optional: True will mark this exception response as optional, False will expect a request matching it. Must be a boolean. Default to the opposite of assert_all_responses_were_requested option value (itself defaulting to True, meaning this parameter default to False).
         :param is_reusable: True will allow re-using this exception response even if it already matched, False prevent re-using it. Must be a boolean. Default to the can_send_already_matched_responses option value (itself defaulting to False).
         """
 
-        def exception_callback(request: httpx.Request) -> None:
-            if isinstance(exception, httpx.RequestError):
+        def exception_callback(request: "httpx.Request | httpx2.Request") -> None:
+            backend = get_backend(request)
+
+            if isinstance(exception, backend.httpx.RequestError):
                 exception.request = request
             raise exception
 
@@ -150,57 +167,85 @@ class HTTPXMock:
 
     def _handle_request(
         self,
-        real_transport: httpx.HTTPTransport,
-        request: httpx.Request,
-    ) -> httpx.Response:
+        backend: HTTPXBackend,
+        real_transport: "httpx.HTTPTransport | httpx2.HTTPTransport",
+        request: "httpx.Request | httpx2.Request",
+    ) -> "httpx.Response | httpx2.Response":
         # Store the content in request for future matching
         request.read()
         self._requests.append((real_transport, request))
 
         callback = self._get_callback(real_transport, request)
         if callback:
-            response = callback(request)
+            response = callback(request)  # type: ignore[arg-type]
 
-            if response:
+            if isinstance(response, backend.httpx.Response):
                 return _unread(response)
 
-        self._request_not_matched(real_transport, request)
+            raise self._request_not_matched(
+                request,
+                self._explain_that_callback_must_return_a_response(
+                    real_transport, request
+                ),
+            )
+
+        raise self._request_not_matched(
+            request, self._explain_that_no_response_was_found(real_transport, request)
+        )
 
     async def _handle_async_request(
         self,
-        real_transport: httpx.AsyncHTTPTransport,
-        request: httpx.Request,
-    ) -> httpx.Response:
+        backend: HTTPXBackend,
+        real_transport: "httpx.AsyncHTTPTransport | httpx2.AsyncHTTPTransport",
+        request: "httpx.Request | httpx2.Request",
+    ) -> "httpx.Response | httpx2.Response":
         # Store the content in request for future matching
         await request.aread()
         self._requests.append((real_transport, request))
 
         callback = self._get_callback(real_transport, request)
         if callback:
-            response = callback(request)
+            response = callback(request)  # type: ignore[arg-type]
 
-            if response:
-                if inspect.isawaitable(response):
-                    response = await response
+            if inspect.isawaitable(response):
+                response = await response
+
+            if isinstance(response, backend.httpx.Response):
                 return _unread(response)
 
-        self._request_not_matched(real_transport, request)
+            raise self._request_not_matched(
+                request,
+                self._explain_that_callback_must_return_a_response(
+                    real_transport, request
+                ),
+            )
+
+        raise self._request_not_matched(
+            request, self._explain_that_no_response_was_found(real_transport, request)
+        )
 
     def _request_not_matched(
-        self,
-        real_transport: Union[httpx.AsyncHTTPTransport, httpx.HTTPTransport],
-        request: httpx.Request,
-    ) -> NoReturn:
+        self, request: "httpx.Request | httpx2.Request", message: str
+    ) -> "httpx.TimeoutException | httpx2.TimeoutException":
+        backend = get_backend(request)
         self._requests_not_matched.append(request)
-        raise httpx.TimeoutException(
-            self._explain_that_no_response_was_found(real_transport, request),
-            request=request,
+        exception: httpx.TimeoutException | httpx2.TimeoutException = (
+            backend.httpx.TimeoutException(message, request=request)
         )
+        return exception
+
+    def _explain_that_callback_must_return_a_response(
+        self,
+        real_transport: _httpx_internals.Transport,
+        request: "httpx.Request | httpx2.Request",
+    ) -> str:
+        backend = get_backend(request)
+        return f"Callback registered for {RequestDescription(real_transport, request, [])} MUST return {backend.name}.Response"
 
     def _explain_that_no_response_was_found(
         self,
-        real_transport: Union[httpx.BaseTransport, httpx.AsyncBaseTransport],
-        request: httpx.Request,
+        real_transport: _httpx_internals.Transport,
+        request: "httpx.Request | httpx2.Request",
     ) -> str:
         matchers = [matcher for matcher, _ in self._callbacks]
 
@@ -228,14 +273,9 @@ class HTTPXMock:
 
     def _get_callback(
         self,
-        real_transport: Union[httpx.HTTPTransport, httpx.AsyncHTTPTransport],
-        request: httpx.Request,
-    ) -> Optional[
-        Callable[
-            [httpx.Request],
-            Union[Optional[httpx.Response], Awaitable[Optional[httpx.Response]]],
-        ]
-    ]:
+        real_transport: _httpx_internals.Transport,
+        request: "httpx.Request | httpx2.Request",
+    ) -> Callback | None:
         callbacks = [
             (matcher, callback)
             for matcher, callback in self._callbacks
@@ -261,22 +301,22 @@ class HTTPXMock:
         # All callbacks have already been matched and last registered cannot be reused
         return None
 
-    def get_requests(self, **matchers: Any) -> list[httpx.Request]:
+    def get_requests(self, **matchers: Any) -> list["httpx.Request | httpx2.Request"]:
         """
         Return all requests sent that match (empty list if no requests were matched).
 
         :param url: Full URL identifying the requests to retrieve. Use in addition to match_params if you do not want to provide query parameters as part of the URL.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param method: HTTP method identifying the requests to retrieve. Must be an upper-cased string value.
         :param proxy_url: Full proxy URL identifying the requests to retrieve.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param match_headers: HTTP headers identifying the requests to retrieve. Must be a dictionary.
         :param match_content: Full HTTP body identifying the requests to retrieve. Must be bytes.
         :param match_json: JSON decoded HTTP body identifying the requests to retrieve. Must be JSON encodable.
         :param match_data: Multipart data (excluding files) identifying the requests to retrieve. Must be a dictionary.
-        :param match_files: Multipart files identifying the requests to retrieve. Refer to httpx documentation for more information on supported values: https://www.python-httpx.org/advanced/clients/#multipart-file-encoding
+        :param match_files: Multipart files identifying the requests to retrieve. Refer to httpx2 documentation for more information on supported values: https://pydantic.dev/docs/httpx2/advanced/clients/#multipart-file-encoding
         :param match_extensions: Extensions identifying the requests to retrieve. Must be a dictionary.
-        :param match_params: Query string parameters identifying the requests to retrieve (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str values (or a list of str values if parameter is provided more than once).
+        :param match_params: Query string parameters identifying the requests to retrieve (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str, bool, int or float values (or a list of values if parameter is provided more than once).
         """
         matcher = _RequestMatcher(self._options, **matchers)
         return [
@@ -285,22 +325,22 @@ class HTTPXMock:
             if matcher.match(real_transport, request)
         ]
 
-    def get_request(self, **matchers: Any) -> Optional[httpx.Request]:
+    def get_request(self, **matchers: Any) -> "httpx.Request | httpx2.Request | None":
         """
         Return the single request that match (or None).
 
         :param url: Full URL identifying the request to retrieve. Use in addition to match_params if you do not want to provide query parameters as part of the URL.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param method: HTTP method identifying the request to retrieve. Must be an upper-cased string value.
         :param proxy_url: Full proxy URL identifying the request to retrieve.
-        Can be a str, a re.Pattern instance or a httpx.URL instance.
+        Can be a str, a re.Pattern instance or a httpx2.URL (or httpx.URL) instance.
         :param match_headers: HTTP headers identifying the request to retrieve. Must be a dictionary.
         :param match_content: Full HTTP body identifying the request to retrieve. Must be bytes.
         :param match_json: JSON decoded HTTP body identifying the request to retrieve. Must be JSON encodable.
         :param match_data: Multipart data (excluding files) identifying the request to retrieve. Must be a dictionary.
-        :param match_files: Multipart files identifying the request to retrieve. Refer to httpx documentation for more information on supported values: https://www.python-httpx.org/advanced/clients/#multipart-file-encoding
+        :param match_files: Multipart files identifying the request to retrieve. Refer to httpx2 documentation for more information on supported values: https://pydantic.dev/docs/httpx2/advanced/clients/#multipart-file-encoding
         :param match_extensions: Extensions identifying the request to retrieve. Must be a dictionary.
-        :param match_params: Query string parameters identifying the request to retrieve (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str values (or a list of str values if parameter is provided more than once).
+        :param match_params: Query string parameters identifying the request to retrieve (if not provided as part of URL already). Must be a dictionary with str keys (parameter name) and str, bool, int or float values (or a list of values if parameter is provided more than once).
         :raises AssertionError: in case more than one request match.
         """
         requests = self.get_requests(**matchers)
@@ -344,10 +384,14 @@ class HTTPXMock:
             )
 
 
-def _unread(response: httpx.Response) -> httpx.Response:
+def _unread(
+    response: "httpx.Response | httpx2.Response",
+) -> "httpx.Response | httpx2.Response":
     # Allow to read the response on client side
     response.is_stream_consumed = False
     response.is_closed = False
     if hasattr(response, "_content"):
         del response._content
+    if hasattr(response, "_decoder"):
+        del response._decoder
     return response
