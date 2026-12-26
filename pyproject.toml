@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pytest-httpx"
-description = "Send responses to httpx."
+description = "Send responses to httpx2 and httpx."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -18,6 +18,7 @@ maintainers = [
     { name = "Colin Bounouar", email = "github.coping055@passinbox.com" },
 ]
 keywords = [
+    "httpx2",
     "httpx",
     "pytest",
     "testing",
@@ -39,7 +40,6 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "httpx==0.28.*",
     "pytest==9.*",
 ]
 dynamic = ["version"]
@@ -51,11 +51,17 @@ changelog = "https://github.com/Colin-b/pytest_httpx/blob/master/CHANGELOG.md"
 issues = "https://github.com/Colin-b/pytest_httpx/issues"
 
 [project.optional-dependencies]
+httpx2 = ["httpx2==2.*"]
+httpx = ["httpx>=0.28,<1"]
 testing = [
     # Used to check coverage
     "pytest-cov==7.*",
     # Used to run async tests
     "pytest-asyncio==1.*",
+]
+dev = [
+    "pytest-httpx[testing,httpx2,httpx]",
+    "tox==4.*"
 ]
 
 [project.entry-points.pytest11]
@@ -66,7 +72,15 @@ version = {attr = "pytest_httpx.version.__version__"}
 
 [tool.pytest]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 addopts = ["--cov=pytest_httpx", "--runpytest=subprocess"]
+
+[tool.mypy]
+strict = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+warn_return_any = false
 
 [tool.coverage.report]
 fail_under = 100
